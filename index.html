@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Small Cap Radar - مرصد الأسهم الأمريكية الصغيرة">
+  <title>Small Cap Radar | مرصد الأسهم الصغيرة</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">SC</span><div><strong>Small Cap Radar</strong><small>مرصد الأسهم الأمريكية الصغيرة</small></div></div>
+    <span class="status"><i></i> الواجهة الأولية — لم يتم ربط البيانات بعد</span>
+  </header>
+  <main class="container">
+    <section class="intro">
+      <div><p class="eyebrow">US SMALL CAPS • RADAR</p><h1>اكتشف السهم قبل بداية الزخم</h1>
+      <p class="muted">فلترة، متابعة، وتحليل في لوحة عربية واحدة. لن نعرض أي أرقام سوقية قبل ربط مصدر بيانات حقيقي.</p></div>
+      <form id="searchForm" class="search">
+        <label for="ticker">رمز السهم الأمريكي</label>
+        <div class="search-row"><input id="ticker" maxlength="12" placeholder="مثال: MOBX" autocomplete="off"><button>إضافة للمتابعة</button></div>
+        <small id="searchMessage" aria-live="polite">أدخل الرمز لحفظه محلياً في قائمة المتابعة على هذا الجهاز.</small>
+      </form>
+    </section>
+    <section class="stats">
+      <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>قائمة المتابعة الحالية</small></article>
+      <article class="stat"><span>مرشحو الارتكاز</span><b>—</b><small>بانتظار ربط البيانات</small></article>
+      <article class="stat"><span>فرص المضاربة اللحظية</span><b>—</b><small>بانتظار بيانات لحظية</small></article>
+      <article class="stat"><span>آخر تحديث للسوق</span><b>—</b><small>لا توجد بيانات سوق متصلة</small></article>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>قائمة المتابعة</h2><p class="muted">الرموز التي تضيفها يدوياً</p></div><button id="clearList" class="secondary" type="button">مسح القائمة</button></div>
+      <div id="watchList" class="empty">لم تضف أي سهم حتى الآن.</div>
+    </section>
+    <section class="grid">
+      <article class="panel"><h2>تحليل السهم</h2><p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل لاحقاً.</p><div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>EMA 20 / 50</span></div></article>
+      <article class="panel"><h2>الإفصاحات والأخبار</h2><p class="muted">سيتم ربط SEC EDGAR أولاً، ثم إضافة مصادر الأخبار بعد التحقق من شروط الاستخدام والتكلفة.</p><div class="notice">مصادر البيانات غير متصلة حالياً. لا تستخدم هذه الواجهة لاتخاذ قرار تداول.</div></article>
+    </section>
+    <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق غير متصلة</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
