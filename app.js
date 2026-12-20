@@ -29,6 +29,18 @@ async function fetchFinancials(cik) {
   return res.json();
 }
 
+// تنسيق الأرقام المالية الكبيرة (مثال: 215639000000 -> 215.64B)
+function formatNumber(num) {
+  if (!num && num !== 0) return "غير متوفر";
+  const n = Number(num);
+  if (isNaN(n)) return num;
+  if (Math.abs(n) >= 1e12) return (n / 1e12).toFixed(2) + "T";
+  if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(2) + "K";
+  return n.toString();
+}
+
 // تحديث قائمة المتابعة في الصفحة
 function renderWatchList() {
   const listEl = document.getElementById("watchList");
@@ -42,8 +54,16 @@ function renderWatchList() {
   } else {
     listEl.className = "";
     listEl.innerHTML = watchList
-      .map((ticker) => `<span class="chip">${ticker}</span>`)
+      .map((ticker) => `<span class="chip" data-ticker="${ticker}" style="cursor:pointer;">${ticker}</span>`)
       .join("");
+
+    // إضافة حدث الضغط على كل رمز لعرض بياناته
+    listEl.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", async () => {
+        const t = chip.getAttribute("data-ticker");
+        await loadTickerData(t);
+      });
+    });
   }
 
   if (countEl) countEl.textContent = watchList.length;
@@ -55,17 +75,19 @@ function renderResults(ticker, cik, financials, filings) {
   const filingsEl = document.getElementById("filingsResults");
 
   if (analysisEl) {
-    const revenue = financials.facts["us-gaap"]?.Revenues?.units?.USD?.[0]?.val || "غير متوفر";
+    const revenueRaw = financials.facts["us-gaap"]?.Revenues?.units?.USD?.[0]?.val 
+                    || financials.facts["us-gaap"]?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD?.[0]?.val;
+    const revenueFormatted = formatNumber(revenueRaw);
+    
     analysisEl.innerHTML = `
       <p><strong>الرمز:</strong> ${ticker}</p>
       <p><strong>CIK:</strong> ${cik}</p>
-      <p><strong>الإيرادات (أحدث قيمة):</strong> ${revenue}</p>
+      <p><strong>الإيرادات (أحدث قيمة):</strong> ${revenueFormatted}</p>
     `;
   }
 
   if (filingsEl) {
     const recent = filings.filings.recent;
-    // فلترة الإفصاحات المهمة فقط
     const importantForms = ["10-K", "10-Q", "8-K"];
     const filtered = [];
 
@@ -74,6 +96,7 @@ function renderResults(ticker, cik, financials, filings) {
         filtered.push({
           form: recent.form[i],
           date: recent.filingDate[i],
+          accession: recent.accessionNumber[i]
         });
         if (filtered.length >= 5) break;
       }
@@ -83,13 +106,30 @@ function renderResults(ticker, cik, financials, filings) {
       filingsEl.innerHTML = `<p>لا توجد إفصاحات رئيسية حديثة (10-K / 10-Q / 8-K).</p>`;
     } else {
       const rows = filtered
-        .map((item) => `<li><strong>${item.form}</strong> — ${item.date}</li>`)
+        .map((item) => `<li style="margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}</li>`)
         .join("");
       filingsEl.innerHTML = `
         <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
-        <ul style="margin: 6px 0 0 20px; padding: 0;">${rows}</ul>
+        <ul style="margin: 6px 0 0 20px; padding: 0; list-style-type: disc;">${rows}</ul>
       `;
     }
+  }
+}
+
+// تحميل بيانات رمز معين وعرضها
+async function loadTickerData(ticker) {
+  const msgEl = document.getElementById("searchMessage");
+  try {
+    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
+    const cik = await fetchCIK(ticker);
+    const financials = await fetchFinancials(cik);
+    const filings = await fetchFilings(cik);
+    renderResults(ticker, cik, financials, filings);
+    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
+  } catch (err) {
+    console.error(err);
+    if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
+  }
 }
 
 // إضافة سهم
@@ -102,13 +142,13 @@ async function addTicker(ticker) {
   }
 
   if (watchList.includes(ticker)) {
-    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً في قائمة المتابعة.";
+    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
+    await loadTickerData(ticker);
     return;
   }
 
   try {
-    if (msgEl) msgEl.textContent = "جاري جلب البيانات...";
-
+    if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
     const cik = await fetchCIK(ticker);
     const financials = await fetchFinancials(cik);
     const filings = await fetchFilings(cik);
@@ -117,10 +157,6 @@ async function addTicker(ticker) {
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
     renderResults(ticker, cik, financials, filings);
-
-    console.log("CIK:", cik);
-    console.log("آخر إفصاحات:", filings.filings.recent.form);
-    console.log("الإيرادات:", financials.facts["us-gaap"]?.Revenues);
 
     if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
   } catch (err) {
@@ -149,10 +185,17 @@ document.addEventListener("DOMContentLoaded", () => {
       watchList = [];
       localStorage.setItem("watchList", "[]");
       renderWatchList();
+      document.getElementById("analysisResults").innerHTML = "";
+      document.getElementById("filingsResults").innerHTML = "";
       const msgEl = document.getElementById("searchMessage");
       if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
     });
   }
 
   renderWatchList();
+
+  // عند فتح الصفحة، إذا كان هناك رموز محفوظة، اعرض بيانات آخر رمز تلقائياً
+  if (watchList.length > 0) {
+    loadTickerData(watchList[watchList.length - 1]);
+  }
 });
