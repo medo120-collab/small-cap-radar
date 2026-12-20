@@ -63,16 +63,33 @@ function renderResults(ticker, cik, financials, filings) {
     `;
   }
 
-    if (filingsEl) {
+  if (filingsEl) {
     const recent = filings.filings.recent;
-    const forms = recent.form.slice(0, 5);
-    const dates = recent.filingDate.slice(0, 5);
-    const rows = forms.map((f, i) => `<li>${f} — ${dates[i]}</li>`).join("");
-    filingsEl.innerHTML = `
-      <p><strong>آخر 5 إفصاحات:</strong></p>
-      <ul style="margin: 6px 0 0 20px; padding: 0;">${rows}</ul>
-    `;
-  }
+    // فلترة الإفصاحات المهمة فقط
+    const importantForms = ["10-K", "10-Q", "8-K"];
+    const filtered = [];
+
+    for (let i = 0; i < recent.form.length; i++) {
+      if (importantForms.includes(recent.form[i])) {
+        filtered.push({
+          form: recent.form[i],
+          date: recent.filingDate[i],
+        });
+        if (filtered.length >= 5) break;
+      }
+    }
+
+    if (filtered.length === 0) {
+      filingsEl.innerHTML = `<p>لا توجد إفصاحات رئيسية حديثة (10-K / 10-Q / 8-K).</p>`;
+    } else {
+      const rows = filtered
+        .map((item) => `<li><strong>${item.form}</strong> — ${item.date}</li>`)
+        .join("");
+      filingsEl.innerHTML = `
+        <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
+        <ul style="margin: 6px 0 0 20px; padding: 0;">${rows}</ul>
+      `;
+    }
 }
 
 // إضافة سهم
