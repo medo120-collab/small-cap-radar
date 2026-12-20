@@ -190,6 +190,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   let score = 0;
   const details = [];
 
+  // 1) الزخم والسيولة (25 نقطة)
   let momentumScore = 0;
   if (quote?.changePercent > 5) momentumScore += 10;
   else if (quote?.changePercent > 2) momentumScore += 5;
@@ -200,6 +201,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   score += momentumScore;
   details.push({ category: "الزخم والسيولة", score: momentumScore, max: 25 });
 
+  // 2) الشارت والمتوسطات (20 نقطة)
   let chartScore = 0;
   if (indicators?.ema20 && indicators?.ema50 && indicators.ema20 > indicators.ema50) chartScore += 8;
   if (quote?.price && indicators?.ema20 && quote.price > indicators.ema20) chartScore += 7;
@@ -207,6 +209,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   score += chartScore;
   details.push({ category: "الشارت والمتوسطات", score: chartScore, max: 20 });
 
+  // 3) الشورت والاقتراض (15 نقطة)
   let shortScore = 0;
   const shortPercent = yahooSummary?.defaultKeyStatistics?.shortPercentOfFloat?.raw;
   const daysToCover = xoomarShort?.daysToCover ? parseFloat(xoomarShort.daysToCover) : null;
@@ -219,6 +222,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   score += shortScore;
   details.push({ category: "الشورت والاقتراض", score: shortScore, max: 15 });
 
+  // 4) الصناديق والتجميع (15 نقطة)
   let fundsScore = 0;
   const insiderPct = yahooSummary?.defaultKeyStatistics?.heldPercentInsiders?.raw;
   const institutionPct = yahooSummary?.defaultKeyStatistics?.heldPercentInstitutions?.raw;
@@ -230,6 +234,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   score += fundsScore;
   details.push({ category: "الصناديق والتجميع", score: fundsScore, max: 15 });
 
+  // 5) الأخبار والإفصاحات (15 نقطة)
   let newsScore = 0;
   const recentForms = filings?.filings?.recent?.form || [];
   const recentDates = filings?.filings?.recent?.filingDate || [];
@@ -248,6 +253,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   score += newsScore;
   details.push({ category: "الأخبار والإفصاحات", score: newsScore, max: 15 });
 
+  // 6) المخاطر والديون (10 نقاط)
   let riskScore = 0;
   const currentRatio = yahooSummary?.financialData?.currentRatio?.raw;
   const debtToEquity = yahooSummary?.financialData?.debtToEquity?.raw;
@@ -304,9 +310,13 @@ function renderWatchList() {
   if (countEl) countEl.textContent = watchList.length;
 }
 
+// ============================================================
+// رسم الشارت التفاعلي
+// ============================================================
 function renderChart(history, indicators) {
   const container = document.getElementById("chartContainer");
   if (!container || !history || !history.closes) return;
+
   if (chartInstance) {
     chartInstance.remove();
     chartInstance = null;
@@ -344,6 +354,7 @@ function renderChart(history, indicators) {
   });
   candleSeries.setData(candles);
 
+  // خط EMA 20 (محسوب لكل نقطة)
   const closes = history.closes.filter(v => v != null);
   if (closes.length >= 20) {
     const ema20Arr = calcEMAArray(closes, 20);
@@ -352,12 +363,15 @@ function renderChart(history, indicators) {
     let idx = 0;
     for (let i = 0; i < history.closes.length; i++) {
       if (history.closes[i] == null) continue;
-      if (ema20Arr[idx] != null) data.push({ time: candles[idx].time, value: ema20Arr[idx] });
+      if (ema20Arr[idx] != null) {
+        data.push({ time: candles[idx].time, value: ema20Arr[idx] });
+      }
       idx++;
     }
     ema20Line.setData(data);
   }
 
+  // خط EMA 50
   if (closes.length >= 50) {
     const ema50Arr = calcEMAArray(closes, 50);
     const ema50Line = chartInstance.addLineSeries({ color: "#f59e0b", lineWidth: 1 });
@@ -365,7 +379,9 @@ function renderChart(history, indicators) {
     let idx = 0;
     for (let i = 0; i < history.closes.length; i++) {
       if (history.closes[i] == null) continue;
-      if (ema50Arr[idx] != null) data.push({ time: candles[idx].time, value: ema50Arr[idx] });
+      if (ema50Arr[idx] != null) {
+        data.push({ time: candles[idx].time, value: ema50Arr[idx] });
+      }
       idx++;
     }
     ema50Line.setData(data);
@@ -565,88 +581,4 @@ async function loadTickerData(ticker) {
     if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
   } catch (err) {
     console.error(err);
-    if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
-  }
-}
-
-async function addTicker(ticker) {
-  const msgEl = document.getElementById("searchMessage");
-  if (!ticker) { if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً."; return; }
-  if (watchList.includes(ticker)) {
-    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
-    await loadTickerData(ticker);
-    return;
-  }
-  try {
-    if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
-    const cik = await fetchCIK(ticker);
-    const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
-      fetchFinancials(cik),
-      fetchFilings(cik),
-      fetchQuote(ticker).catch(() => null),
-      fetchHistory(ticker).catch(() => null),
-      fetchYahooSummary(ticker),
-      fetchXoomarShort(ticker),
-      fetchNews(ticker).catch(() => []),
-    ]);
-
-    let indicators = null;
-    if (history && history.closes) {
-      const closes = history.closes.filter(v => v != null);
-      if (closes.length >= 14) {
-        indicators = {
-          ema20: calcEMA(closes, 20),
-          ema50: calcEMA(closes, 50),
-          rsi: calcRSI(closes, 14),
-          vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-          macd: calcMACD(closes),
-        };
-      }
-    }
-
-    const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings);
-    watchList.push(ticker);
-    localStorage.setItem("watchList", JSON.stringify(watchList));
-    renderWatchList();
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
-    renderChart(history, indicators);
-    updateStats(quote, scoreData);
-    setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
-  } catch (err) {
-    console.error(err);
-    if (msgEl) msgEl.textContent = "لم يتم العثور على الرمز أو حدث خطأ.";
-  }
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  const form = document.getElementById("searchForm");
-  const input = document.getElementById("ticker");
-  if (form && input) {
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const ticker = input.value.trim().toUpperCase();
-      await addTicker(ticker);
-      input.value = "";
-    });
-  }
-
-  const clearBtn = document.getElementById("clearList");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      watchList = [];
-      localStorage.setItem("watchList", "[]");
-      renderWatchList();
-      document.getElementById("analysisResults").innerHTML = "";
-      document.getElementById("filingsResults").innerHTML = "";
-      if (chartInstance) { chartInstance.remove(); chartInstance = null; }
-      const chartContainer = document.getElementById("chartContainer");
-      if (chartContainer) chartContainer.innerHTML = "";
-      const msgEl = document.getElementById("searchMessage");
-      if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
-    });
-  }
-
-  renderWatchList();
-  if (watchList.length > 0) loadTickerData(watchList[watchList.length - 1]);
-});
+    if (msgEl) msgEl.textContent = "
