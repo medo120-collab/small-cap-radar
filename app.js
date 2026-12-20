@@ -1,10 +1,10 @@
-// رابط الـ Worker الخاص بك
+// رابط الـ Worker
 const WORKER_URL = "https://small-cap-radar-proxy.eem23770.workers.dev";
+const YAHOO_URL = `${WORKER_URL}/yahoo`;
 
-// قائمة المتابعة محفوظة محلياً
 let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 
-// دالة لجلب الـ CIK من رمز السهم
+// جلب الـ CIK
 async function fetchCIK(ticker) {
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
@@ -16,19 +16,36 @@ async function fetchCIK(ticker) {
   throw new Error("الرمز غير موجود");
 }
 
-// دالة لجلب الإفصاحات
+// جلب الإفصاحات
 async function fetchFilings(cik) {
   const res = await fetch(`${WORKER_URL}?path=/submissions/CIK${cik}.json`);
   return res.json();
 }
 
-// دالة لجلب البيانات المالية
+// جلب البيانات المالية
 async function fetchFinancials(cik) {
   const res = await fetch(`${WORKER_URL}?path=/api/xbrl/companyfacts/CIK${cik}.json`);
   return res.json();
 }
 
-// تنسيق الأرقام المالية الكبيرة
+// 🔥 جلب السعر اللحظي من Yahoo عبر الـ Worker
+async function fetchQuote(ticker) {
+  const res = await fetch(`${YAHOO_URL}?symbol=${ticker}`);
+  if (!res.ok) throw new Error("فشل جلب السعر");
+  const data = await res.json();
+  const meta = data.chart?.result?.[0]?.meta;
+  if (!meta) throw new Error("لا توجد بيانات سعر");
+
+  return {
+    price: meta.regularMarketPrice,
+    prevClose: meta.chartPreviousClose,
+    change: meta.regularMarketPrice - meta.chartPreviousClose,
+    changePercent: ((meta.regularMarketPrice - meta.chartPreviousClose) / meta.chartPreviousClose) * 100,
+    volume: meta.regularMarketVolume,
+    currency: meta.currency,
+  };
+}
+
 function formatNumber(num) {
   if (num === undefined || num === null) return "غير متوفر";
   const n = Number(num);
@@ -40,11 +57,11 @@ function formatNumber(num) {
   return n.toString();
 }
 
-// تحديث حالة الاتصال في الأعلى
+// تحديث الشريط العلوي
 function setConnectedStatus() {
   const statusEl = document.querySelector(".topbar .status");
   if (statusEl) {
-    statusEl.innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل بـ SEC EDGAR`;
+    statusEl.innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل بـ SEC EDGAR و Yahoo`;
   }
 }
 
@@ -73,8 +90,8 @@ function renderWatchList() {
   if (countEl) countEl.textContent = watchList.length;
 }
 
-// عرض البيانات داخل الصفحة (مع إصلاح اتجاه الإفصاحات)
-function renderResults(ticker, cik, financials, filings) {
+// عرض البيانات المالية + السعر
+function renderResults(ticker, cik, financials, filings, quote) {
   const analysisEl = document.getElementById("analysisResults");
   const filingsEl = document.getElementById("filingsResults");
 
@@ -84,9 +101,21 @@ function renderResults(ticker, cik, financials, filings) {
       financials.facts?.["us-gaap"]?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD?.[0]?.val ??
       financials.facts?.["us-gaap"]?.SalesRevenueNet?.units?.USD?.[0]?.val;
 
+    let quoteHtml = "";
+    if (quote) {
+      const color = quote.change >= 0 ? "#22c55e" : "#ef4444";
+      const sign = quote.change >= 0 ? "+" : "";
+      quoteHtml = `
+        <p><strong>السعر:</strong> $${quote.price?.toFixed(2)}</p>
+        <p><strong>التغير:</strong> <span style="color:${color};">${sign}${quote.change?.toFixed(2)} (${sign}${quote.changePercent?.toFixed(2)}%)</span></p>
+        <p><strong>حجم التداول:</strong> ${formatNumber(quote.volume)}</p>
+      `;
+    }
+
     analysisEl.innerHTML = `
       <p><strong>الرمز:</strong> ${ticker}</p>
       <p><strong>CIK:</strong> ${cik}</p>
+      ${quoteHtml}
       <p><strong>الإيرادات (أحدث قيمة):</strong> ${formatNumber(revenueRaw)}</p>
     `;
   }
@@ -110,7 +139,6 @@ function renderResults(ticker, cik, financials, filings) {
     if (filtered.length === 0) {
       filingsEl.innerHTML = `<p>لا توجد إفصاحات رئيسية حديثة (10-K / 10-Q / 8-K).</p>`;
     } else {
-      // إصلاح الاتجاه: نعرض النموذج أولاً ثم التاريخ
       const rows = filtered
         .map((item) => `<li dir="ltr" style="text-align:right; margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}</li>`)
         .join("");
@@ -122,15 +150,34 @@ function renderResults(ticker, cik, financials, filings) {
   }
 }
 
-// تحميل بيانات رمز معين
+// تحديث مربعات الإحصائيات العلوية بالسعر
+function updateStats(quote) {
+  const statEls = document.querySelectorAll(".stats .stat b");
+  if (statEls.length >= 4 && quote) {
+    // مربع 3: فرص المضاربة اللحظية -> نضع فيه نسبة التغير
+    const color = quote.change >= 0 ? "#22c55e" : "#ef4444";
+    const sign = quote.change >= 0 ? "+" : "";
+    statEls[2].textContent = `${sign}${quote.changePercent?.toFixed(2)}%`;
+    statEls[2].style.color = color;
+
+    // مربع 4: آخر تحديث للسوق -> سعر السهم
+    statEls[3].textContent = `$${quote.price?.toFixed(2)}`;
+  }
+}
+
+// تحميل كل شيء لرمز معين
 async function loadTickerData(ticker) {
   const msgEl = document.getElementById("searchMessage");
   try {
     if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
     const cik = await fetchCIK(ticker);
-    const financials = await fetchFinancials(cik);
-    const filings = await fetchFilings(cik);
-    renderResults(ticker, cik, financials, filings);
+    const [financials, filings, quote] = await Promise.all([
+      fetchFinancials(cik),
+      fetchFilings(cik),
+      fetchQuote(ticker).catch(() => null) // إذا فشل السعر نكمل بدونه
+    ]);
+    renderResults(ticker, cik, financials, filings, quote);
+    updateStats(quote);
     setConnectedStatus();
     if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
   } catch (err) {
@@ -139,7 +186,6 @@ async function loadTickerData(ticker) {
   }
 }
 
-// إضافة سهم
 async function addTicker(ticker) {
   const msgEl = document.getElementById("searchMessage");
   if (!ticker) {
@@ -154,12 +200,16 @@ async function addTicker(ticker) {
   try {
     if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
     const cik = await fetchCIK(ticker);
-    const financials = await fetchFinancials(cik);
-    const filings = await fetchFilings(cik);
+    const [financials, filings, quote] = await Promise.all([
+      fetchFinancials(cik),
+      fetchFilings(cik),
+      fetchQuote(ticker).catch(() => null)
+    ]);
     watchList.push(ticker);
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
-    renderResults(ticker, cik, financials, filings);
+    renderResults(ticker, cik, financials, filings, quote);
+    updateStats(quote);
     setConnectedStatus();
     if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
   } catch (err) {
@@ -168,7 +218,7 @@ async function addTicker(ticker) {
   }
 }
 
-// ربط الأحداث عند تحميل الصفحة
+// الأحداث عند التحميل
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
