@@ -24,7 +24,7 @@
     </section>
     <section class="stats">
       <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>قائمة المتابعة الحالية</small></article>
-      <article class="stat"><span>مرشحو الارتكاز</span><b>—</b><small>بانتظار ربط البيانات</small></article>
+      <article class="stat"><span>مرشحو الارتكاز</span><b id="squeezeScore">—</b><small>درجة جاهزية آخر سهم</small></article>
       <article class="stat"><span>فرص المضاربة اللحظية</span><b>—</b><small>بانتظار بيانات لحظية</small></article>
       <article class="stat"><span>آخر تحديث للسوق</span><b>—</b><small>لا توجد بيانات سوق متصلة</small></article>
     </section>
@@ -35,19 +35,21 @@
     <section class="grid">
       <article class="panel">
         <h2>تحليل السهم</h2>
-        <p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل لاحقاً.</p>
+        <p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل.</p>
         <div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>EMA 20 / 50</span></div>
         <div id="analysisResults" class="results"></div>
+        <div id="chartContainer" style="height: 400px; margin-top: 16px; border-radius: 8px; overflow: hidden;"></div>
       </article>
       <article class="panel">
         <h2>الإفصاحات والأخبار</h2>
         <p class="muted">سيتم ربط SEC EDGAR أولاً، ثم إضافة مصادر الأخبار بعد التحقق من شروط الاستخدام والتكلفة.</p>
-        <div class="notice">مصادر البيانات غير متصلة حالياً. لا تستخدم هذه الواجهة لاتخاذ قرار تداول.</div>
+        <div class="notice">البيانات من مصادر عامة وقد تتأخر. لا تستخدم هذه الواجهة لاتخاذ قرار تداول دون تحقق إضافي.</div>
         <div id="filingsResults" class="results"></div>
       </article>
     </section>
-    <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق غير متصلة</footer>
+    <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق من مصادر عامة</footer>
   </main>
+  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
