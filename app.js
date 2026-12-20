@@ -63,10 +63,14 @@ function renderResults(ticker, cik, financials, filings) {
     `;
   }
 
-  if (filingsEl) {
-    const recentForms = filings.filings.recent.form.slice(0, 5).join(", ");
+    if (filingsEl) {
+    const recent = filings.filings.recent;
+    const forms = recent.form.slice(0, 5);
+    const dates = recent.filingDate.slice(0, 5);
+    const rows = forms.map((f, i) => `<li>${f} — ${dates[i]}</li>`).join("");
     filingsEl.innerHTML = `
-      <p><strong>آخر 5 إفصاحات:</strong> ${recentForms}</p>
+      <p><strong>آخر 5 إفصاحات:</strong></p>
+      <ul style="margin: 6px 0 0 20px; padding: 0;">${rows}</ul>
     `;
   }
 }
