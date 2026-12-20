@@ -33,8 +33,18 @@
       <div id="watchList" class="empty">لم تضف أي سهم حتى الآن.</div>
     </section>
     <section class="grid">
-      <article class="panel"><h2>تحليل السهم</h2><p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل لاحقاً.</p><div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>EMA 20 / 50</span></div></article>
-      <article class="panel"><h2>الإفصاحات والأخبار</h2><p class="muted">سيتم ربط SEC EDGAR أولاً، ثم إضافة مصادر الأخبار بعد التحقق من شروط الاستخدام والتكلفة.</p><div class="notice">مصادر البيانات غير متصلة حالياً. لا تستخدم هذه الواجهة لاتخاذ قرار تداول.</div></article>
+      <article class="panel">
+        <h2>تحليل السهم</h2>
+        <p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل لاحقاً.</p>
+        <div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>EMA 20 / 50</span></div>
+        <div id="analysisResults" class="results"></div>
+      </article>
+      <article class="panel">
+        <h2>الإفصاحات والأخبار</h2>
+        <p class="muted">سيتم ربط SEC EDGAR أولاً، ثم إضافة مصادر الأخبار بعد التحقق من شروط الاستخدام والتكلفة.</p>
+        <div class="notice">مصادر البيانات غير متصلة حالياً. لا تستخدم هذه الواجهة لاتخاذ قرار تداول.</div>
+        <div id="filingsResults" class="results"></div>
+      </article>
     </section>
     <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق غير متصلة</footer>
   </main>
