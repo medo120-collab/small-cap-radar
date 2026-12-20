@@ -1,7 +1,7 @@
 // رابط الـ Worker الخاص بك
 const WORKER_URL = "https://small-cap-radar-proxy.eem23770.workers.dev";
 
-// حفظ قائمة المتابعة في localStorage
+// قائمة المتابعة محفوظة محلياً
 let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 
 // دالة لجلب الـ CIK من رمز السهم
@@ -29,7 +29,7 @@ async function fetchFinancials(cik) {
   return res.json();
 }
 
-// تحديث واجهة الصفحة
+// تحديث قائمة المتابعة في الصفحة
 function renderWatchList() {
   const listEl = document.getElementById("watchList");
   const countEl = document.getElementById("watchCount");
@@ -37,8 +37,10 @@ function renderWatchList() {
   if (!listEl) return;
 
   if (watchList.length === 0) {
-    listEl.innerHTML = `<div class="empty">لم تضف أي سهم حتى الآن.</div>`;
+    listEl.className = "empty";
+    listEl.innerHTML = "لم تضف أي سهم حتى الآن.";
   } else {
+    listEl.className = "";
     listEl.innerHTML = watchList
       .map((ticker) => `<span class="chip">${ticker}</span>`)
       .join("");
@@ -49,35 +51,47 @@ function renderWatchList() {
 
 // إضافة سهم
 async function addTicker(ticker) {
-  if (!ticker) return alert("أدخل رمز السهم");
-  if (watchList.includes(ticker)) return alert("الرمز موجود مسبقاً");
+  const msgEl = document.getElementById("searchMessage");
+
+  if (!ticker) {
+    if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً.";
+    return;
+  }
+
+  if (watchList.includes(ticker)) {
+    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً في قائمة المتابعة.";
+    return;
+  }
 
   try {
+    if (msgEl) msgEl.textContent = "جاري جلب البيانات...";
+
     const cik = await fetchCIK(ticker);
+    const financials = await fetchFinancials(cik);
+    const filings = await fetchFilings(cik);
+
     watchList.push(ticker);
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
 
-    // جلب البيانات المالية وعرضها
-    const financials = await fetchFinancials(cik);
-    const filings = await fetchFilings(cik);
-
     console.log("CIK:", cik);
-    console.log("الإفصاحات:", filings.filings.recent.form);
+    console.log("آخر إفصاحات:", filings.filings.recent.form);
     console.log("الإيرادات:", financials.facts["us-gaap"]?.Revenues);
+
+    if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
   } catch (err) {
     console.error(err);
-    alert("لم يتم العثور على الرمز أو حدث خطأ");
+    if (msgEl) msgEl.textContent = "لم يتم العثور على الرمز أو حدث خطأ.";
   }
 }
 
-// ربط زر الإضافة
+// ربط الأحداث عند تحميل الصفحة
 document.addEventListener("DOMContentLoaded", () => {
-  const addBtn = document.getElementById("addBtn") || document.querySelector("button");
-  const input = document.querySelector("input");
+  const form = document.getElementById("searchForm");
+  const input = document.getElementById("ticker");
 
-  if (addBtn && input) {
-    addBtn.addEventListener("click", async (e) => {
+  if (form && input) {
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const ticker = input.value.trim().toUpperCase();
       await addTicker(ticker);
@@ -85,13 +99,14 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // زر مسح القائمة
   const clearBtn = document.getElementById("clearList");
   if (clearBtn) {
     clearBtn.addEventListener("click", () => {
       watchList = [];
       localStorage.setItem("watchList", "[]");
       renderWatchList();
+      const msgEl = document.getElementById("searchMessage");
+      if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
     });
   }
 
