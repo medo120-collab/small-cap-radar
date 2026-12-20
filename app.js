@@ -10,7 +10,7 @@ async function fetchCIK(ticker) {
   const data = await res.json();
   
   for (const key in data) {
-    if (data[key].ticker === ticker.toUpperCase()) {
+    if (data[key].ticker.toUpperCase() === ticker.toUpperCase()) {
       return String(data[key].cik_str).padStart(10, "0");
     }
   }
@@ -31,7 +31,7 @@ async function fetchFinancials(cik) {
 
 // تنسيق الأرقام المالية الكبيرة (مثال: 215639000000 -> 215.64B)
 function formatNumber(num) {
-  if (!num && num !== 0) return "غير متوفر";
+  if (num === undefined || num === null) return "غير متوفر";
   const n = Number(num);
   if (isNaN(n)) return num;
   if (Math.abs(n) >= 1e12) return (n / 1e12).toFixed(2) + "T";
@@ -54,7 +54,7 @@ function renderWatchList() {
   } else {
     listEl.className = "";
     listEl.innerHTML = watchList
-      .map((ticker) => `<span class="chip" data-ticker="${ticker}" style="cursor:pointer;">${ticker}</span>`)
+      .map((ticker) => `<span class="chip" data-ticker="${ticker}" style="cursor:pointer; display:inline-block; padding:4px 10px; margin:4px; background:#2563eb; color:#fff; border-radius:999px;">${ticker}</span>`)
       .join("");
 
     // إضافة حدث الضغط على كل رمز لعرض بياناته
@@ -75,8 +75,11 @@ function renderResults(ticker, cik, financials, filings) {
   const filingsEl = document.getElementById("filingsResults");
 
   if (analysisEl) {
-    const revenueRaw = financials.facts["us-gaap"]?.Revenues?.units?.USD?.[0]?.val 
-                    || financials.facts["us-gaap"]?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD?.[0]?.val;
+    const revenueRaw = 
+      financials.facts?.["us-gaap"]?.Revenues?.units?.USD?.[0]?.val ??
+      financials.facts?.["us-gaap"]?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD?.[0]?.val ??
+      financials.facts?.["us-gaap"]?.SalesRevenueNet?.units?.USD?.[0]?.val;
+      
     const revenueFormatted = formatNumber(revenueRaw);
     
     analysisEl.innerHTML = `
@@ -87,7 +90,12 @@ function renderResults(ticker, cik, financials, filings) {
   }
 
   if (filingsEl) {
-    const recent = filings.filings.recent;
+    const recent = filings.filings?.recent;
+    if (!recent || !recent.form) {
+      filingsEl.innerHTML = `<p>لا توجد بيانات إفصاحات متاحة لهذا الرمز.</p>`;
+      return;
+    }
+
     const importantForms = ["10-K", "10-Q", "8-K"];
     const filtered = [];
 
@@ -95,8 +103,7 @@ function renderResults(ticker, cik, financials, filings) {
       if (importantForms.includes(recent.form[i])) {
         filtered.push({
           form: recent.form[i],
-          date: recent.filingDate[i],
-          accession: recent.accessionNumber[i]
+          date: recent.filingDate[i]
         });
         if (filtered.length >= 5) break;
       }
@@ -185,8 +192,10 @@ document.addEventListener("DOMContentLoaded", () => {
       watchList = [];
       localStorage.setItem("watchList", "[]");
       renderWatchList();
-      document.getElementById("analysisResults").innerHTML = "";
-      document.getElementById("filingsResults").innerHTML = "";
+      const analysisEl = document.getElementById("analysisResults");
+      const filingsEl = document.getElementById("filingsResults");
+      if (analysisEl) analysisEl.innerHTML = "";
+      if (filingsEl) filingsEl.innerHTML = "";
       const msgEl = document.getElementById("searchMessage");
       if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
     });
