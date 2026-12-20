@@ -49,6 +49,28 @@ function renderWatchList() {
   if (countEl) countEl.textContent = watchList.length;
 }
 
+// عرض البيانات داخل الصفحة
+function renderResults(ticker, cik, financials, filings) {
+  const analysisEl = document.getElementById("analysisResults");
+  const filingsEl = document.getElementById("filingsResults");
+
+  if (analysisEl) {
+    const revenue = financials.facts["us-gaap"]?.Revenues?.units?.USD?.[0]?.val || "غير متوفر";
+    analysisEl.innerHTML = `
+      <p><strong>الرمز:</strong> ${ticker}</p>
+      <p><strong>CIK:</strong> ${cik}</p>
+      <p><strong>الإيرادات (أحدث قيمة):</strong> ${revenue}</p>
+    `;
+  }
+
+  if (filingsEl) {
+    const recentForms = filings.filings.recent.form.slice(0, 5).join(", ");
+    filingsEl.innerHTML = `
+      <p><strong>آخر 5 إفصاحات:</strong> ${recentForms}</p>
+    `;
+  }
+}
+
 // إضافة سهم
 async function addTicker(ticker) {
   const msgEl = document.getElementById("searchMessage");
@@ -73,6 +95,7 @@ async function addTicker(ticker) {
     watchList.push(ticker);
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
+    renderResults(ticker, cik, financials, filings);
 
     console.log("CIK:", cik);
     console.log("آخر إفصاحات:", filings.filings.recent.form);
