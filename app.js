@@ -8,7 +8,6 @@ let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 async function fetchCIK(ticker) {
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
-  
   for (const key in data) {
     if (data[key].ticker.toUpperCase() === ticker.toUpperCase()) {
       return String(data[key].cik_str).padStart(10, "0");
@@ -29,7 +28,7 @@ async function fetchFinancials(cik) {
   return res.json();
 }
 
-// تنسيق الأرقام المالية الكبيرة (مثال: 215639000000 -> 215.64B)
+// تنسيق الأرقام المالية الكبيرة
 function formatNumber(num) {
   if (num === undefined || num === null) return "غير متوفر";
   const n = Number(num);
@@ -41,11 +40,18 @@ function formatNumber(num) {
   return n.toString();
 }
 
-// تحديث قائمة المتابعة في الصفحة
+// تحديث حالة الاتصال في الأعلى
+function setConnectedStatus() {
+  const statusEl = document.querySelector(".topbar .status");
+  if (statusEl) {
+    statusEl.innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل بـ SEC EDGAR`;
+  }
+}
+
+// تحديث قائمة المتابعة
 function renderWatchList() {
   const listEl = document.getElementById("watchList");
   const countEl = document.getElementById("watchCount");
-
   if (!listEl) return;
 
   if (watchList.length === 0) {
@@ -57,7 +63,6 @@ function renderWatchList() {
       .map((ticker) => `<span class="chip" data-ticker="${ticker}" style="cursor:pointer; display:inline-block; padding:4px 10px; margin:4px; background:#2563eb; color:#fff; border-radius:999px;">${ticker}</span>`)
       .join("");
 
-    // إضافة حدث الضغط على كل رمز لعرض بياناته
     listEl.querySelectorAll(".chip").forEach((chip) => {
       chip.addEventListener("click", async () => {
         const t = chip.getAttribute("data-ticker");
@@ -65,27 +70,24 @@ function renderWatchList() {
       });
     });
   }
-
   if (countEl) countEl.textContent = watchList.length;
 }
 
-// عرض البيانات داخل الصفحة
+// عرض البيانات داخل الصفحة (مع إصلاح اتجاه الإفصاحات)
 function renderResults(ticker, cik, financials, filings) {
   const analysisEl = document.getElementById("analysisResults");
   const filingsEl = document.getElementById("filingsResults");
 
   if (analysisEl) {
-    const revenueRaw = 
+    const revenueRaw =
       financials.facts?.["us-gaap"]?.Revenues?.units?.USD?.[0]?.val ??
       financials.facts?.["us-gaap"]?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD?.[0]?.val ??
       financials.facts?.["us-gaap"]?.SalesRevenueNet?.units?.USD?.[0]?.val;
-      
-    const revenueFormatted = formatNumber(revenueRaw);
-    
+
     analysisEl.innerHTML = `
       <p><strong>الرمز:</strong> ${ticker}</p>
       <p><strong>CIK:</strong> ${cik}</p>
-      <p><strong>الإيرادات (أحدث قيمة):</strong> ${revenueFormatted}</p>
+      <p><strong>الإيرادات (أحدث قيمة):</strong> ${formatNumber(revenueRaw)}</p>
     `;
   }
 
@@ -98,13 +100,9 @@ function renderResults(ticker, cik, financials, filings) {
 
     const importantForms = ["10-K", "10-Q", "8-K"];
     const filtered = [];
-
     for (let i = 0; i < recent.form.length; i++) {
       if (importantForms.includes(recent.form[i])) {
-        filtered.push({
-          form: recent.form[i],
-          date: recent.filingDate[i]
-        });
+        filtered.push({ form: recent.form[i], date: recent.filingDate[i] });
         if (filtered.length >= 5) break;
       }
     }
@@ -112,8 +110,9 @@ function renderResults(ticker, cik, financials, filings) {
     if (filtered.length === 0) {
       filingsEl.innerHTML = `<p>لا توجد إفصاحات رئيسية حديثة (10-K / 10-Q / 8-K).</p>`;
     } else {
+      // إصلاح الاتجاه: نعرض النموذج أولاً ثم التاريخ
       const rows = filtered
-        .map((item) => `<li style="margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}</li>`)
+        .map((item) => `<li dir="ltr" style="text-align:right; margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}</li>`)
         .join("");
       filingsEl.innerHTML = `
         <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
@@ -123,7 +122,7 @@ function renderResults(ticker, cik, financials, filings) {
   }
 }
 
-// تحميل بيانات رمز معين وعرضها
+// تحميل بيانات رمز معين
 async function loadTickerData(ticker) {
   const msgEl = document.getElementById("searchMessage");
   try {
@@ -132,6 +131,7 @@ async function loadTickerData(ticker) {
     const financials = await fetchFinancials(cik);
     const filings = await fetchFilings(cik);
     renderResults(ticker, cik, financials, filings);
+    setConnectedStatus();
     if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
   } catch (err) {
     console.error(err);
@@ -142,29 +142,25 @@ async function loadTickerData(ticker) {
 // إضافة سهم
 async function addTicker(ticker) {
   const msgEl = document.getElementById("searchMessage");
-
   if (!ticker) {
     if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً.";
     return;
   }
-
   if (watchList.includes(ticker)) {
     if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
     await loadTickerData(ticker);
     return;
   }
-
   try {
     if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
     const cik = await fetchCIK(ticker);
     const financials = await fetchFinancials(cik);
     const filings = await fetchFilings(cik);
-
     watchList.push(ticker);
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
     renderResults(ticker, cik, financials, filings);
-
+    setConnectedStatus();
     if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
   } catch (err) {
     console.error(err);
@@ -176,7 +172,6 @@ async function addTicker(ticker) {
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
-
   if (form && input) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -192,18 +187,14 @@ document.addEventListener("DOMContentLoaded", () => {
       watchList = [];
       localStorage.setItem("watchList", "[]");
       renderWatchList();
-      const analysisEl = document.getElementById("analysisResults");
-      const filingsEl = document.getElementById("filingsResults");
-      if (analysisEl) analysisEl.innerHTML = "";
-      if (filingsEl) filingsEl.innerHTML = "";
+      document.getElementById("analysisResults").innerHTML = "";
+      document.getElementById("filingsResults").innerHTML = "";
       const msgEl = document.getElementById("searchMessage");
       if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
     });
   }
 
   renderWatchList();
-
-  // عند فتح الصفحة، إذا كان هناك رموز محفوظة، اعرض بيانات آخر رمز تلقائياً
   if (watchList.length > 0) {
     loadTickerData(watchList[watchList.length - 1]);
   }
