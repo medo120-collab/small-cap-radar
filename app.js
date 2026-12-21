@@ -316,7 +316,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   const filingAnalysis = analyzeFilings(filings);
   if (filingAnalysis.dilutionRisk) {
     baseScore -= 30;
-    details.push({ category: "خصم مخاطر التخفيف", score: -30, max: 0 });
+    details.push({ category: `خصم مخاطر التخفيف (${filingAnalysis.flags.join(", ")})`, score: -30, max: 0 });
   }
 
   let rating = "غير جاهز";
@@ -544,7 +544,7 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
         }).join("");
         filingsHtml = `
           <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
-          <ul style="margin: 6px 0 0 20px; padding: 0; list-style-type: disc;">${rows}</ul>
+          <ul dir="rtl" style="margin: 6px 20px 0 0; padding: 0; list-style-type: disc;">${rows}</ul>
         `;
       }
     }
@@ -625,6 +625,7 @@ async function loadTickerData(ticker) {
 }
 async function loadTickerData(ticker) {
   const msgEl = document.getElementById("searchMessage");
+    localStorage.setItem("lastTicker", ticker);
   try {
     if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
     const cik = await fetchCIK(ticker);
@@ -748,8 +749,19 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+   const refreshBtn = document.getElementById("refreshBtn");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", () => {
+      const lastTicker = localStorage.getItem("lastTicker");
+      if (lastTicker) loadTickerData(lastTicker);
+    });
+  }
+
   renderWatchList();
-  if (watchList.length > 0) {
+  const lastTicker = localStorage.getItem("lastTicker");
+  if (lastTicker) {
+    loadTickerData(lastTicker);
+  } else if (watchList.length > 0) {
     loadTickerData(watchList[watchList.length - 1]);
   }
 });
