@@ -5,6 +5,7 @@ const YAHOO_SUMMARY_URL = `${WORKER_URL}/yahoo-summary`;
 const FINNHUB_QUOTE_URL = `${WORKER_URL}/finnhub-quote`;
 const FINNHUB_NEWS_URL = `${WORKER_URL}/finnhub-news`;
 const XOOMAR_SHORT_URL = `${WORKER_URL}/xoomar-short`;
+const FINNHUB_PROFILE_URL = `${WORKER_URL}/finnhub-profile`;
 
 let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 let chartInstance = null;
@@ -74,17 +75,18 @@ async function fetchHistory(ticker) {
 }
 
 async function fetchYahooSummary(ticker) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(`${YAHOO_SUMMARY_URL}?symbol=${ticker}`);
       if (res.ok) {
         const data = await res.json();
         const result = data.quoteSummary?.result?.[0];
-        if (result) return result;
+        if (result && result.defaultKeyStatistics) {
+          return result;
+        }
       }
     } catch (e) {}
-    // انتظار 500ms قبل المحاولة الثانية
-    if (attempt === 0) await new Promise(r => setTimeout(r, 500));
+    if (attempt < 2) await new Promise(r => setTimeout(r, 600));
   }
   return null;
 }
@@ -103,6 +105,14 @@ async function fetchNews(ticker) {
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data) ? data.slice(0, 5) : [];
+}
+
+async function fetchFinnhubProfile(ticker) {
+  try {
+    const res = await fetch(`${FINNHUB_PROFILE_URL}?symbol=${ticker}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) { return null; }
 }
 // ===== المؤشرات الفنية =====
 function calcEMAArray(closes, period) {
@@ -197,7 +207,6 @@ function calcAccumulationScore(history) {
   let score = 0;
   const details = [];
 
-  // 1) تماسك السعر (Base) - نطاق High/Low لآخر 10 جلسات <= 18%
   const last10Closes = closes.slice(-10).filter(v => v != null);
   const last10Highs = highs.slice(-10).filter(v => v != null);
   const last10Lows = lows.slice(-10).filter(v => v != null);
@@ -213,11 +222,9 @@ function calcAccumulationScore(history) {
     }
   }
 
-  // 2) OBV Divergence - ميل OBV صاعد مع تغير سعر <= 10%
   const obv = calcOBV(closes, volumes);
   const last10Obv = obv.slice(-10).filter(v => v != null);
   if (last10Obv.length >= 5) {
-    // حساب الميل (Slope) يدوياً (بدون polyfit)
     const n = last10Obv.length;
     const xMean = (n - 1) / 2;
     const yMean = last10Obv.reduce((a, b) => a + b, 0) / n;
@@ -243,7 +250,6 @@ function calcAccumulationScore(history) {
     }
   }
 
-  // 3) تفوق الحجم الأخضر على الأحمر (متوسط)
   let greenVolSum = 0, greenCount = 0;
   let redVolSum = 0, redCount = 0;
   for (let i = Math.max(1, closes.length - 15); i < closes.length; i++) {
@@ -270,7 +276,6 @@ function calcAccumulationScore(history) {
     details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): 0`);
   }
 
-  // 4) نشاط خارج البورصة محتمل (Dark Pool) - تقريبي
   let darkDays = 0;
   for (let i = Math.max(1, closes.length - 15); i < closes.length; i++) {
     if (closes[i] == null || closes[i - 1] == null) continue;
@@ -282,48 +287,37 @@ function calcAccumulationScore(history) {
     details.push("نشاط خارج البورصة محتمل: +2");
   }
 
-  // المجموع الأقصى: 2 + 3 + 2 + 2 = 9 نقاط (يمكن إضافة نقطة رابعة إذا أردت 10)
   return { score, details };
 }
 
 function analyzeFilings(filings) {
   const recent = filings?.filings?.recent;
   if (!recent || !recent.form) return { dilutionRisk: false, flags: [] };
-
-  // أنواع الملفات الخطرة
   const dangerForms = ["424B5", "424B3", "S-1", "S-1/A", "S-3", "S-3/A", "EFFECT", "F-1", "F-3"];
-  // كلمات مفتاحية للتخفيف (من الملف)
   const dilutionKeywords = [
     "at-the-market", "atm offering", "equity distribution agreement",
     "warrant exercise", "inducement", "convertible note",
     "registered direct offering", "public offering",
     "equity line of credit", "eloc", "reverse stock split"
   ];
-
   const forms = recent.form.slice(0, 20);
   const dates = recent.filingDate.slice(0, 20);
   const primaryDocs = recent.primaryDocDescription || [];
   const items = recent.items || [];
-
   let dilutionRisk = false;
   const flags = [];
 
   for (let i = 0; i < forms.length; i++) {
     const daysAgo = (Date.now() - new Date(dates[i]).getTime()) / (1000 * 3600 * 24);
     if (daysAgo >= 90) continue;
-
-    // فحص نوع الملف
     if (dangerForms.includes(forms[i])) {
       dilutionRisk = true;
       flags.push(`${forms[i]} (${dates[i]})`);
       continue;
     }
-
-    // فحص الكلمات المفتاحية في primaryDocDescription و items
     const desc = (primaryDocs[i] || "").toLowerCase();
     const itemStr = (items[i] || "").toLowerCase();
     const combined = desc + " " + itemStr;
-
     for (const kw of dilutionKeywords) {
       if (combined.includes(kw.toLowerCase())) {
         dilutionRisk = true;
@@ -332,10 +326,9 @@ function analyzeFilings(filings) {
       }
     }
   }
-
   return { dilutionRisk, flags };
 }
-// ===== محرك التقييم (100 نقطة) =====
+// ===== التقييم (100 نقطة) =====
 function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history) {
   let baseScore = 0;
   const details = [];
@@ -462,7 +455,6 @@ function renderWatchList() {
   }
   if (countEl) countEl.textContent = watchList.length;
 }
-
 function renderChart(history) {
   const container = document.getElementById("chartContainer");
   if (!container || !history || !history.closes) return;
@@ -525,7 +517,7 @@ function renderChart(history) {
   chartInstance.timeScale().fitContent();
 }
 
-function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData) {
+function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile) {
   const analysisEl = document.getElementById("analysisResults");
   const filingsEl = document.getElementById("filingsResults");
 
@@ -567,15 +559,15 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
     }
 
     let shortHtml = "";
-    const floatShares = yahooSummary?.defaultKeyStatistics?.floatShares?.raw;
+    const floatShares = yahooSummary?.defaultKeyStatistics?.floatShares?.raw || fhProfile?.shareOutstanding;
     const sharesShort = yahooSummary?.defaultKeyStatistics?.sharesShort?.raw;
     const shortPercent = yahooSummary?.defaultKeyStatistics?.shortPercentOfFloat?.raw;
     const shortRatio = yahooSummary?.defaultKeyStatistics?.shortRatio?.raw;
     if (floatShares || shortPercent || xoomarShort) {
       shortHtml = `
         <hr style="margin:10px 0; border-color:#1e293b;">
-        <p><strong>Float:</strong> ${formatNumber(floatShares)}</p>
-        <p><strong>Short Interest:</strong> ${formatNumber(sharesShort)}</p>
+        <p><strong>Float:</strong> ${floatShares ? formatNumber(floatShares) : "غير متاح مؤقتاً"}</p>
+        <p><strong>Short Interest:</strong> ${sharesShort ? formatNumber(sharesShort) : "غير متاح مؤقتاً"}</p>
         <p><strong>Short % of Float:</strong> ${shortPercent ? (shortPercent * 100).toFixed(2) + "%" : "غير متاح مؤقتاً"}</p>
         <p><strong>Days to Cover:</strong> ${xoomarShort?.daysToCover || shortRatio || "—"}</p>
       `;
@@ -586,8 +578,8 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
     const institutionPct = yahooSummary?.defaultKeyStatistics?.heldPercentInstitutions?.raw;
     if (insiderPct || institutionPct) {
       fundsHtml = `
-        <p><strong>Insider Ownership:</strong> ${insiderPct ? (insiderPct * 100).toFixed(2) + "%" : "—"}</p>
-        <p><strong>Institutional Ownership:</strong> ${institutionPct ? (institutionPct * 100).toFixed(2) + "%" : "—"}</p>
+        <p><strong>Insider Ownership:</strong> ${insiderPct ? (insiderPct * 100).toFixed(2) + "%" : "غير متاح مؤقتاً"}</p>
+        <p><strong>Institutional Ownership:</strong> ${institutionPct ? (institutionPct * 100).toFixed(2) + "%" : "غير متاح مؤقتاً"}</p>
       `;
     }
 
@@ -640,8 +632,8 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
           let extra = "";
           if (["424B5", "S-1", "S-3"].includes(item.form)) extra = " <span style='color:#f59e0b;'>(عرض أسهم محتمل)</span>";
           return `<li dir="ltr" style="text-align:right; margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}${extra}</li>`;
-        }).join("");
-        filingsHtml = `
+        }).join
+                filingsHtml = `
           <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
           <ul dir="rtl" style="margin: 6px 20px 0 0; padding: 0; list-style-type: disc;">${rows}</ul>
         `;
@@ -682,12 +674,13 @@ function updateStats(quote, scoreData) {
     }
   }
 }
+
 async function loadTickerData(ticker) {
   const msgEl = document.getElementById("searchMessage");
   try {
     if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
     const cik = await fetchCIK(ticker);
-    const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
+    const [financials, filings, quote, history, yahooSummary, xoomarShort, news, fhProfile] = await Promise.all([
       fetchFinancials(cik),
       fetchFilings(cik),
       fetchQuote(ticker).catch(() => null),
@@ -695,6 +688,7 @@ async function loadTickerData(ticker) {
       fetchYahooSummary(ticker),
       fetchXoomarShort(ticker),
       fetchNews(ticker).catch(() => []),
+      fetchFinnhubProfile(ticker),
     ]);
 
     let indicators = null;
@@ -712,48 +706,7 @@ async function loadTickerData(ticker) {
     }
 
     const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
-    renderChart(history);
-    updateStats(quote, scoreData);
-    setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
-  } catch (err) {
-    console.error(err);
-    if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
-  }
-}
-async function loadTickerData(ticker) {
-  const msgEl = document.getElementById("searchMessage");
-    localStorage.setItem("lastTicker", ticker);
-  try {
-    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
-    const cik = await fetchCIK(ticker);
-    const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
-      fetchFinancials(cik),
-      fetchFilings(cik),
-      fetchQuote(ticker).catch(() => null),
-      fetchHistory(ticker).catch(() => null),
-      fetchYahooSummary(ticker),
-      fetchXoomarShort(ticker),
-      fetchNews(ticker).catch(() => []),
-    ]);
-
-    let indicators = null;
-    if (history && history.closes) {
-      const closes = history.closes.filter(v => v != null);
-      if (closes.length >= 14) {
-        indicators = {
-          ema20: calcEMA(closes, 20),
-          ema50: calcEMA(closes, 50),
-          rsi: calcRSI(closes, 14),
-          vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-          macd: calcMACD(closes),
-        };
-      }
-    }
-
-    const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
+    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile);
     renderChart(history);
     updateStats(quote, scoreData);
     setConnectedStatus();
@@ -778,7 +731,7 @@ async function addTicker(ticker) {
   try {
     if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
     const cik = await fetchCIK(ticker);
-    const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
+    const [financials, filings, quote, history, yahooSummary, xoomarShort, news, fhProfile] = await Promise.all([
       fetchFinancials(cik),
       fetchFilings(cik),
       fetchQuote(ticker).catch(() => null),
@@ -786,6 +739,7 @@ async function addTicker(ticker) {
       fetchYahooSummary(ticker),
       fetchXoomarShort(ticker),
       fetchNews(ticker).catch(() => []),
+      fetchFinnhubProfile(ticker),
     ]);
 
     let indicators = null;
@@ -806,7 +760,7 @@ async function addTicker(ticker) {
     watchList.push(ticker);
     localStorage.setItem("watchList", JSON.stringify(watchList));
     renderWatchList();
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
+    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile);
     renderChart(history);
     updateStats(quote, scoreData);
     setConnectedStatus();
@@ -848,7 +802,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-   const refreshBtn = document.getElementById("refreshBtn");
+  const refreshBtn = document.getElementById("refreshBtn");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       const lastTicker = localStorage.getItem("lastTicker");
