@@ -637,10 +637,44 @@ function updateStats(quote, scoreData) {
   }
 }
 
-async function loadTickerData(ticker) {
+    if (history && history.closes) {
+      const closes = history.closes.filter(v => v != null);
+      if (closes.length >= 14) {
+        indicators = {
+          ema20: calcEMA(closes, 20),
+          ema50: calcEMA(closes, 50),
+          rsi: calcRSI(closes, 14),
+          vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
+          macd: calcMACD(closes),
+        };
+      }
+    }
+
+    const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
+    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
+    renderChart(history, indicators);
+    updateStats(quote, scoreData);
+    setConnectedStatus();
+    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
+  } catch (err) {
+    console.error(err);
+    if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
+  }
+}
+
+async function addTicker(ticker) {
   const msgEl = document.getElementById("searchMessage");
+  if (!ticker) {
+    if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً.";
+    return;
+  }
+  if (watchList.includes(ticker)) {
+    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
+    await loadTickerData(ticker);
+    return;
+  }
   try {
-    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
+    if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
     const cik = await fetchCIK(ticker);
     const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
       fetchFinancials(cik),
@@ -667,5 +701,53 @@ async function loadTickerData(ticker) {
     }
 
     const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
+    watchList.push(ticker);
+    localStorage.setItem("watchList", JSON.stringify(watchList));
+    renderWatchList();
     renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
-    renderChart(history, indicators
+    renderChart(history, indicators);
+    updateStats(quote, scoreData);
+    setConnectedStatus();
+    if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
+  } catch (err) {
+    console.error(err);
+    if (msgEl) msgEl.textContent = "لم يتم العثور على الرمز أو حدث خطأ.";
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.getElementById("searchForm");
+  const input = document.getElementById("ticker");
+  if (form && input) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ticker = input.value.trim().toUpperCase();
+      await addTicker(ticker);
+      input.value = "";
+    });
+  }
+
+  const clearBtn = document.getElementById("clearList");
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      watchList = [];
+      localStorage.setItem("watchList", "[]");
+      renderWatchList();
+      document.getElementById("analysisResults").innerHTML = "";
+      document.getElementById("filingsResults").innerHTML = "";
+      if (chartInstance) {
+        chartInstance.remove();
+        chartInstance = null;
+      }
+      const chartContainer = document.getElementById("chartContainer");
+      if (chartContainer) chartContainer.innerHTML = "";
+      const msgEl = document.getElementById("searchMessage");
+      if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
+    });
+  }
+
+  renderWatchList();
+  if (watchList.length > 0) {
+    loadTickerData(watchList[watchList.length - 1]);
+  }
+});
