@@ -328,6 +328,34 @@ function analyzeFilings(filings) {
   }
     const uniqueFlags = [...new Set(flags)].slice(0, 3);
   return { dilutionRisk, flags: uniqueFlags };
+  function calcTradeLevels(quote, history) {
+  if (!quote || !history || !history.closes) return null;
+  const closes = history.closes.filter(v => v != null);
+  const highs = history.highs.filter(v => v != null);
+  const lows = history.lows.filter(v => v != null);
+  if (closes.length < 20) return null;
+
+  const currentPrice = quote.price;
+  const last10High = Math.max(...highs.slice(-10));
+  const last10Low = Math.min(...lows.slice(-10));
+  const last20High = Math.max(...highs.slice(-20));
+
+  const entryLow = currentPrice;
+  const entryHigh = Math.max(currentPrice, last10High);
+  const stopByPercent = entryHigh * 0.93;
+  const stopLoss = Math.max(last10Low, stopByPercent);
+  const target1 = Math.max(last20High, entryHigh * 1.10);
+  const target2 = Math.max(last20High * 1.10, entryHigh * 1.20);
+
+  return {
+    entryLow: entryLow.toFixed(2),
+    entryHigh: entryHigh.toFixed(2),
+    stopLoss: stopLoss.toFixed(2),
+    target1: target1.toFixed(2),
+    target2: target2.toFixed(2),
+    riskReward: ((target1 - entryHigh) / (entryHigh - stopLoss)).toFixed(2),
+  };
+}
 }
 // ===== التقييم (100 نقطة) =====
 function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history) {
@@ -772,6 +800,87 @@ async function addTicker(ticker) {
   }
 }
 
+async function scanAutoRadar() {
+  const listEl = document.getElementById("radarList");
+  if (!listEl) return;
+  listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقيقة.</p>`;
+
+  const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
+  const data = await res.json();
+  const allTickers = Object.values(data).map(item => item.ticker).filter(t => t && t.length <= 5);
+  const sample = allTickers.slice(0, 100);
+  const results = [];
+
+  for (const ticker of sample) {
+    try {
+      const cik = await fetchCIK(ticker);
+      const [filings, quote, history, yahooSummary, xoomarShort] = await Promise.all([
+        fetchFilings(cik).catch(() => null),
+        fetchQuote(ticker).catch(() => null),
+        fetchHistory(ticker).catch(() => null),
+        fetchYahooSummary(ticker).catch(() => null),
+        fetchXoomarShort(ticker).catch(() => null),
+      ]);
+
+      let indicators = null;
+      if (history && history.closes) {
+        const closes = history.closes.filter(v => v != null);
+        if (closes.length >= 14) {
+          indicators = {
+            ema20: calcEMA(closes, 20),
+            ema50: calcEMA(closes, 50),
+            rsi: calcRSI(closes, 14),
+            vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
+            macd: calcMACD(closes),
+          };
+        }
+      }
+
+      const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
+      const acc = history ? calcAccumulationScore(history) : { score: 0 };
+
+      if (scoreData.score >= 65 && acc.score >= 7 && !scoreData.filingAnalysis.dilutionRisk) {
+        const levels = calcTradeLevels(quote, history);
+        results.push({
+          ticker,
+          score: scoreData.score,
+          rating: scoreData.rating,
+          accScore: acc.score,
+          price: quote?.price,
+          changePercent: quote?.changePercent,
+          levels,
+        });
+      }
+    } catch (e) {}
+  }
+
+  results.sort((a, b) => b.score - a.score);
+
+  if (results.length === 0) {
+    listEl.innerHTML = `<p class="muted">لا توجد أسهم تحقق الشروط حالياً.</p>`;
+  } else {
+    listEl.innerHTML = results.map(r => `
+      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 80 ? '#22c55e' : '#eab308'};">
+        <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score}/100 (${r.rating})</div>
+        <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
+        <div style="font-size:0.75rem; color:#94a3b8;">تجميع: ${r.accScore}/10</div>
+        ${r.levels ? `
+          <div style="font-size:0.8rem; margin-top:6px; color:#e2e8f0;">
+            <div>الدخول: $${r.levels.entryLow} - $${r.levels.entryHigh}</div>
+            <div style="color:#ef4444;">وقف: $${r.levels.stopLoss}</div>
+            <div style="color:#22c55e;">هدف1: $${r.levels.target1}</div>
+            <div style="color:#22c55e;">هدف2: $${r.levels.target2}</div>
+            <div>R:R: ${r.levels.riskReward}</div>
+          </div>
+        ` : ''}
+      </div>
+    `).join("");
+
+    listEl.querySelectorAll('[data-ticker]').forEach(el => {
+      el.addEventListener("click", () => loadTickerData(el.getAttribute("data-ticker")));
+    });
+  }
+}
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
@@ -804,6 +913,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const refreshBtn = document.getElementById("refreshBtn");
+  const scanBtn = document.getElementById("scanBtn");
+if (scanBtn) scanBtn.addEventListener("click", scanAutoRadar);
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       const lastTicker = localStorage.getItem("lastTicker");
