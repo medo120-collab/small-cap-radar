@@ -183,57 +183,149 @@ function calcAD(closes, highs, lows, volumes) {
 }
 
 function calcAccumulationScore(history) {
-  const closes = history.closes, volumes = history.volumes, highs = history.highs, lows = history.lows;
+  const closes = history.closes;
+  const volumes = history.volumes;
+  const highs = history.highs;
+  const lows = history.lows;
   let score = 0;
   const details = [];
 
-  const last10 = closes.slice(-10).filter(v => v != null);
-  if (last10.length >= 5) {
-    const rangePct = ((Math.max(...last10) - Math.min(...last10)) / Math.min(...last10)) * 100;
-    if (rangePct < 10) { score += 2; details.push("تماسك السعر: +2"); }
-    else if (rangePct < 20) { score += 1; details.push("تماسك متوسط: +1"); }
+  // 1) تماسك السعر (Base) - نطاق High/Low لآخر 10 جلسات <= 18%
+  const last10Closes = closes.slice(-10).filter(v => v != null);
+  const last10Highs = highs.slice(-10).filter(v => v != null);
+  const last10Lows = lows.slice(-10).filter(v => v != null);
+  if (last10Closes.length >= 5) {
+    const maxHigh = Math.max(...last10Highs);
+    const minLow = Math.min(...last10Lows);
+    const rangePct = ((maxHigh - minLow) / minLow) * 100;
+    if (rangePct <= 18) {
+      score += 2;
+      details.push(`تماسك السعر (${rangePct.toFixed(1)}%): +2`);
+    } else {
+      details.push(`تماسك السعر (${rangePct.toFixed(1)}%): 0`);
+    }
   }
 
+  // 2) OBV Divergence - ميل OBV صاعد مع تغير سعر <= 10%
   const obv = calcOBV(closes, volumes);
-  const ad = calcAD(closes, highs, lows, volumes);
-  const lookback = Math.min(10, obv.length - 1);
-  const obvUp = obv[obv.length - 1] > obv[obv.length - 1 - lookback];
-  const adUp = ad[ad.length - 1] > ad[ad.length - 1 - lookback];
-  if (obvUp || adUp) { score += 3; details.push("OBV/A/D صاعد: +3"); }
+  const last10Obv = obv.slice(-10).filter(v => v != null);
+  if (last10Obv.length >= 5) {
+    // حساب الميل (Slope) يدوياً (بدون polyfit)
+    const n = last10Obv.length;
+    const xMean = (n - 1) / 2;
+    const yMean = last10Obv.reduce((a, b) => a + b, 0) / n;
+    let num = 0, den = 0;
+    for (let i = 0; i < n; i++) {
+      num += (i - xMean) * (last10Obv[i] - yMean);
+      den += (i - xMean) ** 2;
+    }
+    const obvSlope = den === 0 ? 0 : num / den;
 
-  let greenVol = 0, redVol = 0;
-  for (let i = Math.max(1, closes.length - 15); i < closes.length; i++) {
-    if (closes[i] == null || closes[i - 1] == null) continue;
-    if (closes[i] > closes[i - 1]) greenVol += volumes[i] || 0;
-    else redVol += volumes[i] || 0;
+    const firstClose = last10Closes[0];
+    const lastClose = last10Closes[last10Closes.length - 1];
+    const priceChangePct = firstClose ? ((lastClose - firstClose) / firstClose) * 100 : 0;
+
+    if (obvSlope > 0 && priceChangePct <= 10) {
+      score += 3;
+      details.push("OBV إيجابي (تجميع هادئ): +3");
+    } else if (obvSlope > 0) {
+      score += 1;
+      details.push("OBV صاعد مع السعر: +1");
+    } else {
+      details.push("OBV هابط: 0");
+    }
   }
-  if (greenVol > redVol * 1.2) { score += 2; details.push("حجم أخضر أعلى: +2"); }
 
+  // 3) تفوق الحجم الأخضر على الأحمر (متوسط)
+  let greenVolSum = 0, greenCount = 0;
+  let redVolSum = 0, redCount = 0;
+  for (let i = Math.max(1, closes.length - 15); i < closes.length; i++) {
+    if (closes[i] == null || closes[i - 1] == null || volumes[i] == null) continue;
+    if (closes[i] > closes[i - 1]) {
+      greenVolSum += volumes[i];
+      greenCount++;
+    } else if (closes[i] < closes[i - 1]) {
+      redVolSum += volumes[i];
+      redCount++;
+    }
+  }
+  const avgGreenVol = greenCount > 0 ? greenVolSum / greenCount : 0;
+  const avgRedVol = redCount > 0 ? redVolSum / redCount : 1;
+  const volRatio = avgRedVol > 0 ? avgGreenVol / avgRedVol : 0;
+
+  if (volRatio >= 1.25) {
+    score += 2;
+    details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): +2`);
+  } else if (volRatio >= 1.0) {
+    score += 1;
+    details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): +1`);
+  } else {
+    details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): 0`);
+  }
+
+  // 4) نشاط خارج البورصة محتمل (Dark Pool) - تقريبي
   let darkDays = 0;
   for (let i = Math.max(1, closes.length - 15); i < closes.length; i++) {
     if (closes[i] == null || closes[i - 1] == null) continue;
     const priceChange = Math.abs((closes[i] - closes[i - 1]) / closes[i - 1]) * 100;
     if ((volumes[i] || 0) > 1500000 && priceChange < 2) darkDays++;
   }
-  if (darkDays >= 3) { score += 2; details.push("نشاط خارج البورصة محتمل: +2"); }
+  if (darkDays >= 3) {
+    score += 2;
+    details.push("نشاط خارج البورصة محتمل: +2");
+  }
 
+  // المجموع الأقصى: 2 + 3 + 2 + 2 = 9 نقاط (يمكن إضافة نقطة رابعة إذا أردت 10)
   return { score, details };
 }
 
 function analyzeFilings(filings) {
   const recent = filings?.filings?.recent;
   if (!recent || !recent.form) return { dilutionRisk: false, flags: [] };
+
+  // أنواع الملفات الخطرة
   const dangerForms = ["424B5", "424B3", "S-1", "S-1/A", "S-3", "S-3/A", "EFFECT", "F-1", "F-3"];
+  // كلمات مفتاحية للتخفيف (من الملف)
+  const dilutionKeywords = [
+    "at-the-market", "atm offering", "equity distribution agreement",
+    "warrant exercise", "inducement", "convertible note",
+    "registered direct offering", "public offering",
+    "equity line of credit", "eloc", "reverse stock split"
+  ];
+
   const forms = recent.form.slice(0, 20);
   const dates = recent.filingDate.slice(0, 20);
+  const primaryDocs = recent.primaryDocDescription || [];
+  const items = recent.items || [];
+
   let dilutionRisk = false;
   const flags = [];
+
   for (let i = 0; i < forms.length; i++) {
+    const daysAgo = (Date.now() - new Date(dates[i]).getTime()) / (1000 * 3600 * 24);
+    if (daysAgo >= 90) continue;
+
+    // فحص نوع الملف
     if (dangerForms.includes(forms[i])) {
-      const daysAgo = (Date.now() - new Date(dates[i]).getTime()) / (1000 * 3600 * 24);
-      if (daysAgo < 90) { dilutionRisk = true; flags.push(`${forms[i]} (${dates[i]})`); }
+      dilutionRisk = true;
+      flags.push(`${forms[i]} (${dates[i]})`);
+      continue;
+    }
+
+    // فحص الكلمات المفتاحية في primaryDocDescription و items
+    const desc = (primaryDocs[i] || "").toLowerCase();
+    const itemStr = (items[i] || "").toLowerCase();
+    const combined = desc + " " + itemStr;
+
+    for (const kw of dilutionKeywords) {
+      if (combined.includes(kw.toLowerCase())) {
+        dilutionRisk = true;
+        flags.push(`${forms[i]} - ${kw} (${dates[i]})`);
+        break;
+      }
     }
   }
+
   return { dilutionRisk, flags };
 }
 // ===== محرك التقييم (100 نقطة) =====
