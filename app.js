@@ -74,12 +74,19 @@ async function fetchHistory(ticker) {
 }
 
 async function fetchYahooSummary(ticker) {
-  try {
-    const res = await fetch(`${YAHOO_SUMMARY_URL}?symbol=${ticker}`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.quoteSummary?.result?.[0] || null;
-  } catch (e) { return null; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`${YAHOO_SUMMARY_URL}?symbol=${ticker}`);
+      if (res.ok) {
+        const data = await res.json();
+        const result = data.quoteSummary?.result?.[0];
+        if (result) return result;
+      }
+    } catch (e) {}
+    // انتظار 500ms قبل المحاولة الثانية
+    if (attempt === 0) await new Promise(r => setTimeout(r, 500));
+  }
+  return null;
 }
 
 async function fetchXoomarShort(ticker) {
@@ -569,7 +576,7 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
         <hr style="margin:10px 0; border-color:#1e293b;">
         <p><strong>Float:</strong> ${formatNumber(floatShares)}</p>
         <p><strong>Short Interest:</strong> ${formatNumber(sharesShort)}</p>
-        <p><strong>Short % of Float:</strong> ${shortPercent ? (shortPercent * 100).toFixed(2) + "%" : "—"}</p>
+        <p><strong>Short % of Float:</strong> ${shortPercent ? (shortPercent * 100).toFixed(2) + "%" : "غير متاح مؤقتاً"}</p>
         <p><strong>Days to Cover:</strong> ${xoomarShort?.daysToCover || shortRatio || "—"}</p>
       `;
     }
