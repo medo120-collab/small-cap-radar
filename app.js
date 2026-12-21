@@ -326,7 +326,8 @@ function analyzeFilings(filings) {
       }
     }
   }
-  return { dilutionRisk, flags };
+    const uniqueFlags = [...new Set(flags)].slice(0, 3);
+  return { dilutionRisk, flags: uniqueFlags };
 }
 // ===== التقييم (100 نقطة) =====
 function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history) {
