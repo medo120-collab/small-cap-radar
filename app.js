@@ -9,9 +9,7 @@ const XOOMAR_SHORT_URL = `${WORKER_URL}/xoomar-short`;
 let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 let chartInstance = null;
 
-// ============================================================
-// دوال جلب البيانات
-// ============================================================
+// ===== جلب البيانات =====
 async function fetchCIK(ticker) {
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
@@ -55,22 +53,13 @@ async function fetchQuote(ticker) {
       }
     }
   } catch (e) {}
-
   const res = await fetch(`${FINNHUB_QUOTE_URL}?symbol=${ticker}`);
   if (!res.ok) throw new Error("فشل جلب السعر");
   const q = await res.json();
   if (!q.c) throw new Error("لا توجد بيانات سعر");
   return {
-    price: q.c,
-    prevClose: q.pc,
-    change: q.d,
-    changePercent: q.dp,
-    volume: null,
-    high: q.h,
-    low: q.l,
-    fiftyTwoHigh: null,
-    fiftyTwoLow: null,
-    source: "Finnhub",
+    price: q.c, prevClose: q.pc, change: q.d, changePercent: q.dp,
+    volume: null, high: q.h, low: q.l, fiftyTwoHigh: null, fiftyTwoLow: null, source: "Finnhub",
   };
 }
 
@@ -81,14 +70,7 @@ async function fetchHistory(ticker) {
   const result = data.chart?.result?.[0];
   if (!result) throw new Error("لا توجد بيانات تاريخية");
   const q = result.indicators.quote[0];
-  return {
-    closes: q.close,
-    volumes: q.volume,
-    highs: q.high,
-    lows: q.low,
-    opens: q.open,
-    timestamps: result.timestamp,
-  };
+  return { closes: q.close, volumes: q.volume, highs: q.high, lows: q.low, opens: q.open, timestamps: result.timestamp };
 }
 
 async function fetchYahooSummary(ticker) {
@@ -97,9 +79,7 @@ async function fetchYahooSummary(ticker) {
     if (!res.ok) return null;
     const data = await res.json();
     return data.quoteSummary?.result?.[0] || null;
-  } catch (e) {
-    return null;
-  }
+  } catch (e) { return null; }
 }
 
 async function fetchXoomarShort(ticker) {
@@ -108,9 +88,7 @@ async function fetchXoomarShort(ticker) {
     if (!res.ok) return null;
     const data = await res.json();
     return data.data?.[0] || null;
-  } catch (e) {
-    return null;
-  }
+  } catch (e) { return null; }
 }
 
 async function fetchNews(ticker) {
@@ -119,10 +97,7 @@ async function fetchNews(ticker) {
   const data = await res.json();
   return Array.isArray(data) ? data.slice(0, 5) : [];
 }
-
-// ============================================================
-// حساب المؤشرات الفنية
-// ============================================================
+// ===== المؤشرات الفنية =====
 function calcEMAArray(closes, period) {
   const result = [];
   if (closes.length < period) return result;
@@ -148,8 +123,7 @@ function calcRSI(closes, period = 14) {
     const diff = closes[i] - closes[i - 1];
     if (diff >= 0) gains += diff; else losses -= diff;
   }
-  let avgGain = gains / period;
-  let avgLoss = losses / period;
+  let avgGain = gains / period, avgLoss = losses / period;
   for (let i = period + 1; i < closes.length; i++) {
     const diff = closes[i] - closes[i - 1];
     if (diff >= 0) {
@@ -178,14 +152,11 @@ function calcVWAP(closes, volumes, highs, lows) {
 
 function calcMACD(closes) {
   if (closes.length < 26) return null;
-  const ema12 = calcEMA(closes, 12);
-  const ema26 = calcEMA(closes, 26);
+  const ema12 = calcEMA(closes, 12), ema26 = calcEMA(closes, 26);
   return ema12 && ema26 ? ema12 - ema26 : null;
 }
 
-// ============================================================
-// OBV / A/D / Accumulation Score
-// ============================================================
+// ===== OBV / A/D / Accumulation =====
 function calcOBV(closes, volumes) {
   let obv = 0;
   const arr = [0];
@@ -212,17 +183,13 @@ function calcAD(closes, highs, lows, volumes) {
 }
 
 function calcAccumulationScore(history) {
-  const closes = history.closes;
-  const volumes = history.volumes;
-  const highs = history.highs;
-  const lows = history.lows;
+  const closes = history.closes, volumes = history.volumes, highs = history.highs, lows = history.lows;
   let score = 0;
   const details = [];
 
   const last10 = closes.slice(-10).filter(v => v != null);
   if (last10.length >= 5) {
-    const max = Math.max(...last10), min = Math.min(...last10);
-    const rangePct = ((max - min) / min) * 100;
+    const rangePct = ((Math.max(...last10) - Math.min(...last10)) / Math.min(...last10)) * 100;
     if (rangePct < 10) { score += 2; details.push("تماسك السعر: +2"); }
     else if (rangePct < 20) { score += 1; details.push("تماسك متوسط: +1"); }
   }
@@ -253,9 +220,6 @@ function calcAccumulationScore(history) {
   return { score, details };
 }
 
-// ============================================================
-// فلتر التخفيف
-// ============================================================
 function analyzeFilings(filings) {
   const recent = filings?.filings?.recent;
   if (!recent || !recent.form) return { dilutionRisk: false, flags: [] };
@@ -267,18 +231,12 @@ function analyzeFilings(filings) {
   for (let i = 0; i < forms.length; i++) {
     if (dangerForms.includes(forms[i])) {
       const daysAgo = (Date.now() - new Date(dates[i]).getTime()) / (1000 * 3600 * 24);
-      if (daysAgo < 90) {
-        dilutionRisk = true;
-        flags.push(`${forms[i]} (${dates[i]})`);
-      }
+      if (daysAgo < 90) { dilutionRisk = true; flags.push(`${forms[i]} (${dates[i]})`); }
     }
   }
   return { dilutionRisk, flags };
 }
-
-// ============================================================
-// محرك التقييم النهائي (100 نقطة)
-// ============================================================
+// ===== محرك التقييم (100 نقطة) =====
 function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history) {
   let baseScore = 0;
   const details = [];
@@ -370,9 +328,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   return { score: finalScore, rating, details, filingAnalysis };
 }
 
-// ============================================================
-// التنسيق والعرض
-// ============================================================
+// ===== التنسيق =====
 function formatNumber(num) {
   if (num === undefined || num === null) return "غير متوفر";
   const n = Number(num);
@@ -401,21 +357,17 @@ function renderWatchList() {
     listEl.innerHTML = watchList.map(ticker => `<span class="chip" data-ticker="${ticker}" style="cursor:pointer; display:inline-block; padding:4px 10px; margin:4px; background:#2563eb; color:#fff; border-radius:999px;">${ticker}</span>`).join("");
     listEl.querySelectorAll(".chip").forEach(chip => {
       chip.addEventListener("click", async () => {
-        const t = chip.getAttribute("data-ticker");
-        await loadTickerData(t);
+        await loadTickerData(chip.getAttribute("data-ticker"));
       });
     });
   }
   if (countEl) countEl.textContent = watchList.length;
 }
 
-function renderChart(history, indicators) {
+function renderChart(history) {
   const container = document.getElementById("chartContainer");
   if (!container || !history || !history.closes) return;
-  if (chartInstance) {
-    chartInstance.remove();
-    chartInstance = null;
-  }
+  if (chartInstance) { chartInstance.remove(); chartInstance = null; }
   container.innerHTML = "";
 
   const candles = [];
@@ -440,12 +392,9 @@ function renderChart(history, indicators) {
   });
 
   const candleSeries = chartInstance.addCandlestickSeries({
-    upColor: "#22c55e",
-    downColor: "#ef4444",
-    borderUpColor: "#22c55e",
-    borderDownColor: "#ef4444",
-    wickUpColor: "#22c55e",
-    wickDownColor: "#ef4444",
+    upColor: "#22c55e", downColor: "#ef4444",
+    borderUpColor: "#22c55e", borderDownColor: "#ef4444",
+    wickUpColor: "#22c55e", wickDownColor: "#ef4444",
   });
   candleSeries.setData(candles);
 
@@ -453,8 +402,7 @@ function renderChart(history, indicators) {
   if (closes.length >= 20) {
     const ema20Arr = calcEMAArray(closes, 20);
     const ema20Line = chartInstance.addLineSeries({ color: "#60a5fa", lineWidth: 1 });
-    const data = [];
-    let idx = 0;
+    const data = []; let idx = 0;
     for (let i = 0; i < history.closes.length; i++) {
       if (history.closes[i] == null) continue;
       if (ema20Arr[idx] != null) data.push({ time: candles[idx].time, value: ema20Arr[idx] });
@@ -466,8 +414,7 @@ function renderChart(history, indicators) {
   if (closes.length >= 50) {
     const ema50Arr = calcEMAArray(closes, 50);
     const ema50Line = chartInstance.addLineSeries({ color: "#f59e0b", lineWidth: 1 });
-    const data = [];
-    let idx = 0;
+    const data = []; let idx = 0;
     for (let i = 0; i < history.closes.length; i++) {
       if (history.closes[i] == null) continue;
       if (ema50Arr[idx] != null) data.push({ time: candles[idx].time, value: ema50Arr[idx] });
@@ -637,44 +584,10 @@ function updateStats(quote, scoreData) {
   }
 }
 
-    if (history && history.closes) {
-      const closes = history.closes.filter(v => v != null);
-      if (closes.length >= 14) {
-        indicators = {
-          ema20: calcEMA(closes, 20),
-          ema50: calcEMA(closes, 50),
-          rsi: calcRSI(closes, 14),
-          vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-          macd: calcMACD(closes),
-        };
-      }
-    }
-
-    const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
-    renderChart(history, indicators);
-    updateStats(quote, scoreData);
-    setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
-  } catch (err) {
-    console.error(err);
-    if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
-  }
-}
-
-async function addTicker(ticker) {
+async function loadTickerData(ticker) {
   const msgEl = document.getElementById("searchMessage");
-  if (!ticker) {
-    if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً.";
-    return;
-  }
-  if (watchList.includes(ticker)) {
-    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
-    await loadTickerData(ticker);
-    return;
-  }
   try {
-    if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
+    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
     const cik = await fetchCIK(ticker);
     const [financials, filings, quote, history, yahooSummary, xoomarShort, news] = await Promise.all([
       fetchFinancials(cik),
@@ -701,53 +614,11 @@ async function addTicker(ticker) {
     }
 
     const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    watchList.push(ticker);
-    localStorage.setItem("watchList", JSON.stringify(watchList));
-    renderWatchList();
     renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData);
-    renderChart(history, indicators);
+    renderChart(history);
     updateStats(quote, scoreData);
     setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
+    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
   } catch (err) {
     console.error(err);
-    if (msgEl) msgEl.textContent = "لم يتم العثور على الرمز أو حدث خطأ.";
-  }
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  const form = document.getElementById("searchForm");
-  const input = document.getElementById("ticker");
-  if (form && input) {
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const ticker = input.value.trim().toUpperCase();
-      await addTicker(ticker);
-      input.value = "";
-    });
-  }
-
-  const clearBtn = document.getElementById("clearList");
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      watchList = [];
-      localStorage.setItem("watchList", "[]");
-      renderWatchList();
-      document.getElementById("analysisResults").innerHTML = "";
-      document.getElementById("filingsResults").innerHTML = "";
-      if (chartInstance) {
-        chartInstance.remove();
-        chartInstance = null;
-      }
-      const chartContainer = document.getElementById("chartContainer");
-      if (chartContainer) chartContainer.innerHTML = "";
-      const msgEl = document.getElementById("searchMessage");
-      if (msgEl) msgEl.textContent = "تم مسح قائمة المتابعة.";
-    });
-  }
-
-  renderWatchList();
-  if (watchList.length > 0) {
-    loadTickerData(watchList[watchList.length - 1]);
-  }
-});
+    if (msgEl
