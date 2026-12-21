@@ -12,7 +12,19 @@
     <div class="brand"><span class="brand-mark">SC</span><div><strong>Small Cap Radar</strong><small>مرصد الأسهم الأمريكية الصغيرة</small></div></div>
     <span class="status"><i></i> الواجهة الأولية — لم يتم ربط البيانات بعد</span>
   </header>
-  <main class="container">
+
+  <!-- الشريط الجانبي للرادار الآلي -->
+  <aside id="radarSidebar" style="position:fixed; top:60px; left:0; width:320px; max-height:calc(100vh - 60px); overflow-y:auto; background:#0f172a; border-left:1px solid #1e293b; padding:12px; z-index:1000; direction:rtl;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong style="color:#22c55e;">📡 الرادار الآلي</strong>
+      <button id="scanBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.8rem;">فحص</button>
+    </div>
+    <div id="radarList" style="font-size:0.85rem;">
+      <p class="muted">اضغط "فحص" لبدء الرادار.</p>
+    </div>
+  </aside>
+
+  <main class="container" style="margin-left:330px;">
     <section class="intro">
       <div><p class="eyebrow">US SMALL CAPS • RADAR</p><h1>اكتشف السهم قبل بداية الزخم</h1>
       <p class="muted">فلترة، متابعة، وتحليل في لوحة عربية واحدة. لن نعرض أي أرقام سوقية قبل ربط مصدر بيانات حقيقي.</p></div>
