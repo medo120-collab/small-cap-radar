@@ -19,10 +19,11 @@ let radarSettings = (() => {
     return {
       maxPrice: [5, 10, 20].includes(Number(saved.maxPrice)) ? Number(saved.maxPrice) : 10,
       batchSize: [100, 200].includes(Number(saved.batchSize)) ? Number(saved.batchSize) : 100,
+      shariaFilter: ["all", "clean"].includes(saved.shariaFilter) ? saved.shariaFilter : "all",
       topK: 6,
     };
   } catch (e) {
-    return { maxPrice: 10, batchSize: 100, topK: 6 };
+    return { maxPrice: 10, batchSize: 100, shariaFilter: "all", topK: 6 };
   }
 })();
 
@@ -145,6 +146,46 @@ async function fetchFinnhubProfile(ticker) {
   } catch (e) { return null; }
 }
 
+// ===== الفحص الشرعي الأولي (تقريبي) =====
+function checkShariaScreen(fhProfile, yahooSummary, financials) {
+  const industry = (fhProfile?.finnhubIndustry || "").toLowerCase();
+  const forbiddenSectors = [
+    "bank", "banks", "insurance", "credit", "mortgage",
+    "casino", "gaming", "gambling", "alcohol", "breweries",
+    "distilleries", "tobacco", "adult", "entertainment"
+  ];
+
+  if (forbiddenSectors.some(k => industry.includes(k))) {
+    return { status: "غير متوافق", label: "⛔ نشاط مالي/محظور", reason: fhProfile.finnhubIndustry };
+  }
+
+  const totalAssets =
+    financials?.facts?.["us-gaap"]?.Assets?.units?.USD?.slice(-1)?.[0]?.val ??
+    yahooSummary?.financialData?.totalAssets?.raw;
+  const totalDebt =
+    yahooSummary?.financialData?.totalDebt?.raw ??
+    financials?.facts?.["us-gaap"]?.LongTermDebtNoncurrent?.units?.USD?.slice(-1)?.[0]?.val;
+
+  if (!totalAssets || totalDebt == null) {
+    return { status: "غير مؤكد", label: "❔ شرعية: نقص بيانات", reason: "تحقق يدوياً" };
+  }
+
+  const debtRatio = totalDebt / totalAssets;
+  if (debtRatio > 0.33) {
+    return {
+      status: "مختلط",
+      label: `⚠️ ديون ${(debtRatio * 100).toFixed(1)}%`,
+      reason: "تجاوز 33% من الأصول"
+    };
+  }
+
+  return {
+    status: "نقي",
+    label: `✅ نقي مبدئياً (${(debtRatio * 100).toFixed(1)}%)`,
+    reason: "ضمن حد الديون التقريبي"
+  };
+}
+
 // ===== المؤشرات الفنية =====
 function calcEMAArray(closes, period) {
   const result = [];
@@ -252,7 +293,7 @@ function calcMACD(closes) {
   return ema12 && ema26 ? ema12 - ema26 : null;
 }
 
-// ===== OBV / A/D / Accumulation =====
+// ===== OBV / Accumulation =====
 function calcOBV(closes, volumes) {
   let obv = 0;
   const arr = [0];
@@ -682,7 +723,7 @@ function renderChart(history) {
   chartInstance.timeScale().fitContent();
 }
 
-function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history) {
+function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history, sharia) {
   const analysisEl = document.getElementById("analysisResults");
   const filingsEl = document.getElementById("filingsResults");
 
@@ -762,10 +803,12 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
     let scoreHtml = "";
     if (scoreData) {
       const color = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
+      const shariaColor = sharia?.status === "نقي" ? "#22c55e" : sharia?.status === "غير متوافق" ? "#ef4444" : "#f59e0b";
       scoreHtml = `
         <hr style="margin:10px 0; border-color:#1e293b;">
         <p style="font-size:1.1rem;"><strong>تقييم الجاهزية:</strong> <span style="color:${color}; font-weight:bold; font-size:1.3rem;">${scoreData.score}/100</span></p>
         <p><strong>التصنيف:</strong> <span style="color:${color};">${scoreData.rating}</span></p>
+        ${sharia ? `<p><strong>الفحص الشرعي الأولي:</strong> <span style="color:${shariaColor};">${sharia.label}</span> <small style="color:#94a3b8;">(${sharia.reason})</small></p>` : ""}
         <details style="margin-top:6px;">
           <summary style="cursor:pointer; color:#60a5fa;">عرض تفاصيل النقاط</summary>
           <ul style="margin:6px 0 0 20px; padding:0; list-style-type: disc; font-size:0.9rem;">
@@ -853,22 +896,24 @@ function updateStats(quote, scoreData) {
 }
 
 async function loadTickerData(ticker) {
+  const clean = String(ticker || "").trim().toUpperCase();
+  if (!clean) return;
   const msgEl = document.getElementById("searchMessage");
   try {
-    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
-    const cik = await fetchCIK(ticker);
+    if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${clean}...`;
+    const cik = await fetchCIK(clean);
     const [financials, filings, quote, history, yahooSummary, xoomarShort, news, fhProfile] = await Promise.all([
       fetchFinancials(cik),
       fetchFilings(cik),
-      fetchQuote(ticker).catch(() => null),
-      fetchHistory(ticker).catch(() => null),
-      fetchYahooSummary(ticker),
-      fetchXoomarShort(ticker),
-      fetchNews(ticker).catch(() => []),
-      fetchFinnhubProfile(ticker),
+      fetchQuote(clean).catch(() => null),
+      fetchHistory(clean).catch(() => null),
+      fetchYahooSummary(clean),
+      fetchXoomarShort(clean),
+      fetchNews(clean).catch(() => []),
+      fetchFinnhubProfile(clean),
     ]);
 
-    localStorage.setItem("lastTicker", ticker);
+    localStorage.setItem("lastTicker", clean);
 
     let indicators = null;
     if (history && history.closes) {
@@ -887,11 +932,12 @@ async function loadTickerData(ticker) {
     }
 
     const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history);
+    const sharia = checkShariaScreen(fhProfile, yahooSummary, financials);
+    renderResults(clean, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history, sharia);
     renderChart(history);
     updateStats(quote, scoreData);
     setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
+    if (msgEl) msgEl.textContent = `تم عرض بيانات ${clean} بنجاح.`;
   } catch (err) {
     console.error(err);
     if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
@@ -944,7 +990,7 @@ async function mapWithConcurrency(items, limit, workerFn) {
   return out;
 }
 
-function renderRadarControlsHtml(maxPrice, batchSize) {
+function renderRadarControlsHtml(maxPrice, batchSize, shariaFilter) {
   return `
     <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
       <select id="radarMaxPrice" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:4px 6px; font-size:0.75rem;">
@@ -956,6 +1002,10 @@ function renderRadarControlsHtml(maxPrice, batchSize) {
         <option value="100" ${batchSize === 100 ? "selected" : ""}>دفعة 100</option>
         <option value="200" ${batchSize === 200 ? "selected" : ""}>دفعة 200</option>
       </select>
+      <select id="radarShariaFilter" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:4px 6px; font-size:0.75rem;">
+        <option value="all" ${shariaFilter === "all" ? "selected" : ""}>الشرعية: الكل</option>
+        <option value="clean" ${shariaFilter === "clean" ? "selected" : ""}>نقي مبدئياً فقط</option>
+      </select>
       <button id="scanFastNextBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">التالي</button>
       <button id="scanFastRandBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي</button>
     </div>
@@ -965,14 +1015,17 @@ function renderRadarControlsHtml(maxPrice, batchSize) {
 function bindRadarControls(currentMode, currentTopK) {
   const priceEl = document.getElementById("radarMaxPrice");
   const batchEl = document.getElementById("radarBatchSize");
+  const shariaEl = document.getElementById("radarShariaFilter");
   const syncAndRun = (mode) => {
     radarSettings.maxPrice = Number(priceEl?.value || radarSettings.maxPrice);
     radarSettings.batchSize = Number(batchEl?.value || radarSettings.batchSize);
+    radarSettings.shariaFilter = shariaEl?.value || radarSettings.shariaFilter;
     saveRadarSettings();
     scanAutoRadar({
       batchSize: radarSettings.batchSize,
       mode,
       maxPrice: radarSettings.maxPrice,
+      shariaFilter: radarSettings.shariaFilter,
       topK: currentTopK,
     });
   };
@@ -987,10 +1040,12 @@ async function scanAutoRadar(options = {}) {
   const batchSize = options.batchSize ?? radarSettings.batchSize;
   const mode = options.mode || "sequential";
   const maxPrice = options.maxPrice ?? radarSettings.maxPrice;
+  const shariaFilter = options.shariaFilter ?? radarSettings.shariaFilter;
   const topK = options.topK ?? radarSettings.topK;
 
   radarSettings.batchSize = batchSize;
   radarSettings.maxPrice = maxPrice;
+  radarSettings.shariaFilter = shariaFilter;
   saveRadarSettings();
 
   listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
@@ -1051,6 +1106,7 @@ async function scanAutoRadar(options = {}) {
         changePercent: quote.changePercent,
         levels,
         dilutionFlag: null,
+        sharia: null,
       };
     } catch (e) {
       return null;
@@ -1058,25 +1114,34 @@ async function scanAutoRadar(options = {}) {
   });
 
   candidates.sort((a, b) => b.score - a.score);
-  const topResults = candidates.slice(0, topK);
+  const topPool = candidates.slice(0, Math.max(topK * 2, 12));
 
-  // فحص SEC التخفيفي لأفضل المرشحين فقط للحفاظ على السرعة
-  await mapWithConcurrency(topResults, 3, async (item) => {
-    item.dilutionFlag = await checkQuickSecDilution(item.ticker);
+  await mapWithConcurrency(topPool, 3, async (item) => {
+    const [dilutionFlag, profile] = await Promise.all([
+      checkQuickSecDilution(item.ticker),
+      fetchFinnhubProfile(item.ticker),
+    ]);
+    item.dilutionFlag = dilutionFlag;
+    item.sharia = checkShariaScreen(profile, null, null);
     return item;
   });
 
+  const filteredTop = topPool
+    .filter(item => shariaFilter === "all" || item.sharia?.status === "نقي")
+    .slice(0, topK);
+
   const headerHtml = `
-    ${renderRadarControlsHtml(maxPrice, batchSize)}
-    <p class="muted" style="margin-bottom:8px;">${label} — فُحص ${sample.length} (≤$${maxPrice})، الأفضل ${topResults.length}:</p>
+    ${renderRadarControlsHtml(maxPrice, batchSize, shariaFilter)}
+    <p class="muted" style="margin-bottom:8px;">${label} — فُحص ${sample.length} (≤$${maxPrice})، الأفضل ${filteredTop.length}:</p>
   `;
 
-  if (!topResults.length) {
-    listEl.innerHTML = headerHtml + `<p class="muted">لا توجد أسهم مضغوطة مطابقة في هذه الدفعة.</p>`;
+  if (!filteredTop.length) {
+    listEl.innerHTML = headerHtml + `<p class="muted">لا توجد أسهم مطابقة في هذه الدفعة.</p>`;
   } else {
-    listEl.innerHTML = headerHtml + topResults.map(r => `
+    listEl.innerHTML = headerHtml + filteredTop.map(r => `
       <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.dilutionFlag ? '#ef4444' : r.rating === 'ارتكاز قوي' ? '#22c55e' : '#f59e0b'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
+        ${r.sharia ? `<div style="color:#cbd5e1; font-size:0.74rem; margin-top:2px;">${r.sharia.label}</div>` : ''}
         ${r.dilutionFlag ? `<div style="color:#f87171; font-size:0.74rem; margin-top:2px;">⚠️ تنبيه SEC تخفيف: ${r.dilutionFlag}</div>` : ''}
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price.toFixed(2)} | التغير: ${r.changePercent?.toFixed(2) || '—'}% | تجميع: ${r.accScore}/10</div>
         ${buildLevelsCardHtml(r.levels, true)}
@@ -1129,6 +1194,7 @@ document.addEventListener("DOMContentLoaded", () => {
       batchSize: radarSettings.batchSize,
       mode: "sequential",
       maxPrice: radarSettings.maxPrice,
+      shariaFilter: radarSettings.shariaFilter,
       topK: radarSettings.topK,
     }));
   }
@@ -1140,8 +1206,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   renderWatchList();
+
+  const urlTicker = new URLSearchParams(window.location.search).get("ticker");
   const lastTicker = localStorage.getItem("lastTicker");
-  if (lastTicker) {
+  if (urlTicker) {
+    addTicker(urlTicker);
+  } else if (lastTicker) {
     loadTickerData(lastTicker);
   } else if (watchList.length > 0) {
     loadTickerData(watchList[watchList.length - 1]);
