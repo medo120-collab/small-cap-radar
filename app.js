@@ -803,15 +803,23 @@ async function addTicker(ticker) {
 async function scanAutoRadar() {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
-  listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقيقة.</p>`;
+  listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقائق.</p>`;
 
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
   const allTickers = Object.values(data).map(item => item.ticker).filter(t => t && t.length <= 5);
+  
+  // عينة عشوائية من 300 سهم (تشمل شركات صغيرة)
   const sample = allTickers.sort(() => 0.5 - Math.random()).slice(0, 300);
   const results = [];
 
+  let checked = 0;
   for (const ticker of sample) {
+    checked++;
+    if (checked % 50 === 0) {
+      listEl.innerHTML = `<p class="muted">جاري الفحص... تم فحص ${checked}/${sample.length}</p>`;
+    }
+
     try {
       const cik = await fetchCIK(ticker);
       const [filings, quote, history, yahooSummary, xoomarShort] = await Promise.all([
@@ -839,7 +847,8 @@ async function scanAutoRadar() {
       const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
       const acc = history ? calcAccumulationScore(history) : { score: 0 };
 
-      if (scoreData.score >= 65 && acc.score >= 7 && !scoreData.filingAnalysis.dilutionRisk) {
+      // شروط مخففة مؤقتاً للتجربة (أعدها لـ 65 و 7 لاحقاً)
+      if (scoreData.score >= 45 && acc.score >= 5) {
         const levels = calcTradeLevels(quote, history);
         results.push({
           ticker,
@@ -857,9 +866,10 @@ async function scanAutoRadar() {
   results.sort((a, b) => b.score - a.score);
 
   if (results.length === 0) {
-    listEl.innerHTML = `<p class="muted">لا توجد أسهم تحقق الشروط حالياً.</p>`;
+    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، لا توجد أسهم تحقق الشروط حالياً.</p>`;
   } else {
-    listEl.innerHTML = results.map(r => `
+    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length} سهم، وُجد ${results.length} تنبيه:</p>` +
+      results.map(r => `
       <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 80 ? '#22c55e' : '#eab308'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score}/100 (${r.rating})</div>
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
