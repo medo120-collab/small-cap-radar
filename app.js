@@ -11,6 +11,7 @@ let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 let chartInstance = null;
 const radarSeenSession = new Set();
 let radarMemoryCursor = 0;
+let cikMapCache = null;
 
 let radarSettings = (() => {
   try {
@@ -32,15 +33,26 @@ function saveRadarSettings() {
 }
 
 // ===== جلب البيانات =====
-async function fetchCIK(ticker) {
+async function getCikMap() {
+  if (cikMapCache) return cikMapCache;
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
+  const map = new Map();
   for (const key in data) {
-    if (data[key].ticker.toUpperCase() === ticker.toUpperCase()) {
-      return String(data[key].cik_str).padStart(10, "0");
+    const sym = (data[key]?.ticker || "").toUpperCase();
+    if (sym && data[key]?.cik_str != null) {
+      map.set(sym, String(data[key].cik_str).padStart(10, "0"));
     }
   }
-  throw new Error("الرمز غير موجود");
+  cikMapCache = map;
+  return map;
+}
+
+async function fetchCIK(ticker) {
+  const map = await getCikMap();
+  const cik = map.get(String(ticker || "").toUpperCase());
+  if (!cik) throw new Error("الرمز غير موجود");
+  return cik;
 }
 
 async function fetchFilings(cik) {
@@ -382,6 +394,29 @@ function analyzeFilings(filings) {
   }
   const uniqueFlags = [...new Set(flags)].slice(0, 3);
   return { dilutionRisk, flags: uniqueFlags };
+}
+
+async function checkQuickSecDilution(ticker) {
+  try {
+    const cik = await fetchCIK(ticker);
+    const filings = await fetchFilings(cik);
+    const recent = filings?.filings?.recent;
+    if (!recent?.form) return null;
+    const dangerForms = ["424B5", "424B3", "S-1", "S-1/A", "S-3", "S-3/A", "F-1", "F-3"];
+    const found = [];
+    for (let i = 0; i < Math.min(12, recent.form.length); i++) {
+      const form = recent.form[i];
+      const date = recent.filingDate?.[i];
+      if (!date) continue;
+      const daysAgo = (Date.now() - new Date(date).getTime()) / (1000 * 3600 * 24);
+      if (daysAgo < 90 && dangerForms.includes(form)) {
+        found.push(form);
+      }
+    }
+    return found.length ? [...new Set(found)].slice(0, 2).join(", ") : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 // ===== حساب مناطق الدخول والوقف والأهداف (الارتكاز + ATR) =====
@@ -960,13 +995,8 @@ async function scanAutoRadar(options = {}) {
 
   listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
 
-  const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
-  const data = await res.json();
-  const allTickers = [...new Set(
-    Object.values(data)
-      .map(item => (item.ticker || "").toUpperCase())
-      .filter(t => t && /^[A-Z]{2,5}$/.test(t))
-  )].sort();
+  const cikMap = await getCikMap();
+  const allTickers = [...cikMap.keys()].filter(t => /^[A-Z]{2,5}$/.test(t)).sort();
 
   if (!allTickers.length) {
     listEl.innerHTML = `<p class="muted">تعذر تحميل قائمة الرموز.</p>`;
@@ -1020,6 +1050,7 @@ async function scanAutoRadar(options = {}) {
         price: quote.price,
         changePercent: quote.changePercent,
         levels,
+        dilutionFlag: null,
       };
     } catch (e) {
       return null;
@@ -1028,6 +1059,12 @@ async function scanAutoRadar(options = {}) {
 
   candidates.sort((a, b) => b.score - a.score);
   const topResults = candidates.slice(0, topK);
+
+  // فحص SEC التخفيفي لأفضل المرشحين فقط للحفاظ على السرعة
+  await mapWithConcurrency(topResults, 3, async (item) => {
+    item.dilutionFlag = await checkQuickSecDilution(item.ticker);
+    return item;
+  });
 
   const headerHtml = `
     ${renderRadarControlsHtml(maxPrice, batchSize)}
@@ -1038,8 +1075,9 @@ async function scanAutoRadar(options = {}) {
     listEl.innerHTML = headerHtml + `<p class="muted">لا توجد أسهم مضغوطة مطابقة في هذه الدفعة.</p>`;
   } else {
     listEl.innerHTML = headerHtml + topResults.map(r => `
-      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.rating === 'ارتكاز قوي' ? '#22c55e' : '#f59e0b'};">
+      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.dilutionFlag ? '#ef4444' : r.rating === 'ارتكاز قوي' ? '#22c55e' : '#f59e0b'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
+        ${r.dilutionFlag ? `<div style="color:#f87171; font-size:0.74rem; margin-top:2px;">⚠️ تنبيه SEC تخفيف: ${r.dilutionFlag}</div>` : ''}
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price.toFixed(2)} | التغير: ${r.changePercent?.toFixed(2) || '—'}% | تجميع: ${r.accScore}/10</div>
         ${buildLevelsCardHtml(r.levels, true)}
       </div>
