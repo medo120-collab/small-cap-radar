@@ -11,7 +11,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">SC</span><div><strong>Small Cap Radar</strong><small>مرصد الأسهم الأمريكية الصغيرة</small></div></div>
-    <span class="status"><i></i> الواجهة الأولية — لم يتم ربط البيانات بعد</span>
+    <span class="status"><i></i> جاهز — بانتظار اتصال المصادر</span>
   </header>
 
   <!-- الشريط الجانبي للرادار الآلي -->
@@ -21,14 +21,14 @@
       <button id="scanBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.8rem;">فحص</button>
     </div>
     <div id="radarList" style="font-size:0.85rem;">
-      <p class="muted">اضغط "فحص" لبدء الرادار.</p>
+      <p class="muted">اضغط "فحص" لبدء الرادار المضغوط (100 سهم ← أفضل 6).</p>
     </div>
   </aside>
 
   <main class="container" style="margin-left:330px;">
     <section class="intro">
       <div><p class="eyebrow">US SMALL CAPS • RADAR</p><h1>اكتشف السهم قبل بداية الزخم</h1>
-      <p class="muted">فلترة، متابعة، وتحليل في لوحة عربية واحدة. لن نعرض أي أرقام سوقية قبل ربط مصدر بيانات حقيقي.</p></div>
+      <p class="muted">فلترة، متابعة، وتحليل في لوحة عربية واحدة مع ربط SEC EDGAR وبيانات السوق العامة.</p></div>
       <form id="searchForm" class="search">
         <label for="ticker">رمز السهم الأمريكي</label>
         <div class="search-row"><input id="ticker" maxlength="12" placeholder="مثال: MOBX" autocomplete="off"><button>إضافة للمتابعة</button></div>
@@ -38,8 +38,8 @@
     <section class="stats">
       <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>قائمة المتابعة الحالية</small></article>
       <article class="stat"><span>مرشحو الارتكاز</span><b id="squeezeScore">—</b><small>درجة جاهزية آخر سهم</small></article>
-      <article class="stat"><span>فرص المضاربة اللحظية</span><b>—</b><small>بانتظار بيانات لحظية</small></article>
-      <article class="stat"><span>آخر تحديث للسوق</span><b>—</b><small>لا توجد بيانات سوق متصلة</small></article>
+      <article class="stat"><span>فرص المضاربة اللحظية</span><b>—</b><small>تغير الجلسة لآخر سهم</small></article>
+      <article class="stat"><span>آخر تحديث للسوق</span><b>—</b><small>سعر آخر سهم مفحوص</small></article>
     </section>
     <section class="panel">
       <div class="section-head">
@@ -61,7 +61,7 @@
       </article>
       <article class="panel">
         <h2>الإفصاحات والأخبار</h2>
-        <p class="muted">سيتم ربط SEC EDGAR أولاً، ثم إضافة مصادر الأخبار بعد التحقق من شروط الاستخدام والتكلفة.</p>
+        <p class="muted">إفصاحات SEC EDGAR والأخبار المرتبطة بالرمز المحدد.</p>
         <div class="notice">البيانات من مصادر عامة وقد تتأخر. لا تستخدم هذه الواجهة لاتخاذ قرار تداول دون تحقق إضافي.</div>
         <div id="filingsResults" class="results"></div>
       </article>
@@ -69,7 +69,9 @@
     <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق من مصادر عامة</footer>
   </main>
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
-```[cite: 1, 3]
+```[cite: 1, 2, 3]
+
+بعد رفع الملف، نفّذ `Ctrl+Shift+R` وتأكد من أن أزرار «ضغط 100 التالي» و«عشوائي 100» تظهر داخل الرادار بعد أول فحص.
