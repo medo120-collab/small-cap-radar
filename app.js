@@ -75,20 +75,15 @@ async function fetchHistory(ticker) {
 }
 
 async function fetchYahooSummary(ticker) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await fetch(`${YAHOO_SUMMARY_URL}?symbol=${ticker}`);
-      if (res.ok) {
-        const data = await res.json();
-        const result = data.quoteSummary?.result?.[0];
-        if (result && result.defaultKeyStatistics) {
-          return result;
-        }
-      }
-    } catch (e) {}
-    if (attempt < 2) await new Promise(r => setTimeout(r, 600));
+  try {
+    const res = await fetch(`${YAHOO_SUMMARY_URL}?symbol=${ticker}`);
+    if (res.status === 401 || res.status === 403 || res.status === 404 || !res.ok) return null;
+    const data = await res.json();
+    const result = data.quoteSummary?.result?.[0];
+    return result && result.defaultKeyStatistics ? result : null;
+  } catch (e) {
+    return null;
   }
-  return null;
 }
 
 async function fetchXoomarShort(ticker) {
@@ -101,10 +96,12 @@ async function fetchXoomarShort(ticker) {
 }
 
 async function fetchNews(ticker) {
-  const res = await fetch(`${FINNHUB_NEWS_URL}?symbol=${ticker}`);
-  if (!res.ok) return [];
-  const data = await res.json();
-  return Array.isArray(data) ? data.slice(0, 5) : [];
+  try {
+    const res = await fetch(`${FINNHUB_NEWS_URL}?symbol=${ticker}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data.slice(0, 5) : [];
+  } catch (e) { return []; }
 }
 
 async function fetchFinnhubProfile(ticker) {
@@ -183,19 +180,6 @@ function calcOBV(closes, volumes) {
     if (closes[i] > closes[i - 1]) obv += volumes[i] || 0;
     else if (closes[i] < closes[i - 1]) obv -= volumes[i] || 0;
     arr.push(obv);
-  }
-  return arr;
-}
-
-function calcAD(closes, highs, lows, volumes) {
-  let ad = 0;
-  const arr = [0];
-  for (let i = 0; i < closes.length; i++) {
-    if (closes[i] == null || highs[i] == null || lows[i] == null) { arr.push(ad); continue; }
-    const range = (highs[i] - lows[i]) || 1;
-    const mfm = ((closes[i] - lows[i]) - (highs[i] - closes[i])) / range;
-    ad += mfm * (volumes[i] || 0);
-    arr.push(ad);
   }
   return arr;
 }
@@ -344,7 +328,6 @@ function calcTradeLevels(quote, history) {
   const last10Low = Math.min(...lows.slice(-10));
   const last20High = Math.max(...highs.slice(-20));
 
-  // رفض التمدد المفرط كمنطقة ارتكاز مباشرة
   const extensionFromLow = ((currentPrice - last10Low) / Math.max(last10Low, 0.01)) * 100;
   const isExtended = extensionFromLow > 45;
 
