@@ -12,6 +12,25 @@ let chartInstance = null;
 const radarSeenSession = new Set();
 let radarMemoryCursor = 0;
 
+let radarSettings = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("radarSettings") || "{}");
+    return {
+      maxPrice: [5, 10, 20].includes(Number(saved.maxPrice)) ? Number(saved.maxPrice) : 10,
+      batchSize: [100, 200].includes(Number(saved.batchSize)) ? Number(saved.batchSize) : 100,
+      topK: 6,
+    };
+  } catch (e) {
+    return { maxPrice: 10, batchSize: 100, topK: 6 };
+  }
+})();
+
+function saveRadarSettings() {
+  try {
+    localStorage.setItem("radarSettings", JSON.stringify(radarSettings));
+  } catch (e) {}
+}
+
 // ===== جلب البيانات =====
 async function fetchCIK(ticker) {
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
@@ -167,6 +186,54 @@ function calcVWAP(closes, volumes, highs, lows) {
   return v === 0 ? null : pv / v;
 }
 
+function calcAnchoredVWAP(history, lookback = 20) {
+  const closes = history?.closes || [];
+  const volumes = history?.volumes || [];
+  const highs = history?.highs || [];
+  const lows = history?.lows || [];
+  const start = Math.max(0, closes.length - lookback);
+
+  let anchorIdx = start;
+  let minLow = Infinity;
+  for (let i = start; i < closes.length; i++) {
+    if (lows[i] != null && lows[i] < minLow) {
+      minLow = lows[i];
+      anchorIdx = i;
+    }
+  }
+
+  let pv = 0, v = 0;
+  for (let i = anchorIdx; i < closes.length; i++) {
+    if (closes[i] == null || volumes[i] == null || highs[i] == null || lows[i] == null) continue;
+    const typical = (highs[i] + lows[i] + closes[i]) / 3;
+    pv += typical * volumes[i];
+    v += volumes[i];
+  }
+  return v === 0 ? null : pv / v;
+}
+
+function calcATR(history, period = 14) {
+  const closes = history?.closes || [];
+  const highs = history?.highs || [];
+  const lows = history?.lows || [];
+  const trs = [];
+
+  for (let i = 1; i < closes.length; i++) {
+    if (closes[i] == null || closes[i - 1] == null || highs[i] == null || lows[i] == null) continue;
+    const hl = highs[i] - lows[i];
+    const hc = Math.abs(highs[i] - closes[i - 1]);
+    const lc = Math.abs(lows[i] - closes[i - 1]);
+    trs.push(Math.max(hl, hc, lc));
+  }
+
+  if (trs.length < period) return null;
+  let atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (let i = period; i < trs.length; i++) {
+    atr = (atr * (period - 1) + trs[i]) / period;
+  }
+  return atr;
+}
+
 function calcMACD(closes) {
   if (closes.length < 26) return null;
   const ema12 = calcEMA(closes, 12), ema26 = calcEMA(closes, 26);
@@ -317,7 +384,7 @@ function analyzeFilings(filings) {
   return { dilutionRisk, flags: uniqueFlags };
 }
 
-// ===== حساب مناطق الدخول والوقف والأهداف (الارتكاز الفعلي) =====
+// ===== حساب مناطق الدخول والوقف والأهداف (الارتكاز + ATR) =====
 function calcTradeLevels(quote, history) {
   if (!quote || !history?.closes) return null;
   const closes = history.closes.filter(v => v != null);
@@ -329,6 +396,7 @@ function calcTradeLevels(quote, history) {
   const last10High = Math.max(...highs.slice(-10));
   const last10Low = Math.min(...lows.slice(-10));
   const last20High = Math.max(...highs.slice(-20));
+  const atr = calcATR(history, 14);
 
   const extensionFromLow = ((currentPrice - last10Low) / Math.max(last10Low, 0.01)) * 100;
   const isExtended = extensionFromLow > 45;
@@ -339,7 +407,9 @@ function calcTradeLevels(quote, history) {
   const entryHigh = isExtended
     ? +(last10High * 0.92).toFixed(2)
     : +Math.min(currentPrice, last10High).toFixed(2);
-  const stopLoss = +(last10Low * 0.97).toFixed(2);
+
+  const atrStop = atr ? Math.max(currentPrice - atr * 1.5, last10Low * 0.94) : last10Low * 0.97;
+  const stopLoss = +Math.min(last10Low * 0.98, atrStop).toFixed(2);
 
   const refEntry = entryHigh > stopLoss ? entryHigh : currentPrice;
   const risk = Math.max(refEntry - stopLoss, 0.01);
@@ -348,6 +418,7 @@ function calcTradeLevels(quote, history) {
 
   return {
     isExtended,
+    atr: atr ? atr.toFixed(2) : null,
     entryLow: entryLow.toFixed(2),
     entryHigh: entryHigh.toFixed(2),
     stopLoss: stopLoss.toFixed(2),
@@ -357,7 +428,6 @@ function calcTradeLevels(quote, history) {
   };
 }
 
-// بطاقة موحدة للدخول والوقف والأهداف (تُستخدم في الفلتر والرادار)
 function buildLevelsCardHtml(levels, compact = false) {
   if (!levels) {
     return `<div style="font-size:0.8rem; color:#94a3b8; margin-top:6px;">بيانات تاريخية غير كافية لحساب مناطق الارتكاز.</div>`;
@@ -366,7 +436,7 @@ function buildLevelsCardHtml(levels, compact = false) {
     <div style="background:#0f172a; border:1px solid #1e293b; border-radius:8px; padding:${compact ? '6px 8px' : '10px 12px'}; margin-top:8px; font-size:${compact ? '0.8rem' : '0.9rem'}; color:#e2e8f0;">
       ${levels.isExtended ? '<div style="color:#f59e0b; font-size:0.78rem; margin-bottom:4px;">⚠️ موجة ممتدة (انتظر قاعدة)</div>' : ''}
       <div>الدخول: $${levels.entryLow} - $${levels.entryHigh}</div>
-      <div style="color:#ef4444;">وقف: $${levels.stopLoss}</div>
+      <div style="color:#ef4444;">وقف: $${levels.stopLoss}${levels.atr ? ` <small style="color:#94a3b8;">(ATR: $${levels.atr})</small>` : ''}</div>
       <div style="color:#22c55e;">هدف1: $${levels.target1} | هدف2: $${levels.target2}</div>
       <div>R:R: ${levels.riskReward}</div>
     </div>
@@ -384,7 +454,8 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
   if (quote?.volume && quote.volume > 1000000) momentumScore += 4;
   if (indicators?.rsi > 50 && indicators?.rsi < 70) momentumScore += 4;
   else if (indicators?.rsi > 70) momentumScore += 2;
-  if (quote?.price && indicators?.vwap && quote.price > indicators.vwap) momentumScore += 4;
+  const vwapRef = indicators?.avwap ?? indicators?.vwap;
+  if (quote?.price && vwapRef && quote.price > vwapRef) momentumScore += 4;
   baseScore += momentumScore;
   details.push({ category: "الزخم والسيولة", score: momentumScore, max: 20 });
 
@@ -612,6 +683,8 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
       const ema20 = indicators.ema20 != null ? indicators.ema20.toFixed(2) : "—";
       const ema50 = indicators.ema50 != null ? indicators.ema50.toFixed(2) : "—";
       const vwap = indicators.vwap != null ? indicators.vwap.toFixed(2) : "—";
+      const avwap = indicators.avwap != null ? indicators.avwap.toFixed(2) : "—";
+      const atr = indicators.atr != null ? indicators.atr.toFixed(2) : "—";
       const macd = indicators.macd != null ? indicators.macd.toFixed(2) : "—";
       const rsiColor = indicators.rsi > 70 ? "#ef4444" : indicators.rsi < 30 ? "#22c55e" : "#eab308";
       indicatorsHtml = `
@@ -620,6 +693,8 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
         <p><strong>EMA 20:</strong> $${ema20}</p>
         <p><strong>EMA 50:</strong> $${ema50}</p>
         <p><strong>VWAP (3 أشهر):</strong> $${vwap}</p>
+        <p><strong>Anchored VWAP (20j):</strong> $${avwap}</p>
+        <p><strong>ATR (14):</strong> $${atr}</p>
         <p><strong>MACD:</strong> ${macd}</p>
       `;
     }
@@ -769,6 +844,8 @@ async function loadTickerData(ticker) {
           ema50: calcEMA(closes, 50),
           rsi: calcRSI(closes, 14),
           vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
+          avwap: calcAnchoredVWAP(history, 20),
+          atr: calcATR(history, 14),
           macd: calcMACD(closes),
         };
       }
@@ -832,14 +909,54 @@ async function mapWithConcurrency(items, limit, workerFn) {
   return out;
 }
 
+function renderRadarControlsHtml(maxPrice, batchSize) {
+  return `
+    <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
+      <select id="radarMaxPrice" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:4px 6px; font-size:0.75rem;">
+        <option value="5" ${maxPrice === 5 ? "selected" : ""}>حد ≤ $5</option>
+        <option value="10" ${maxPrice === 10 ? "selected" : ""}>حد ≤ $10</option>
+        <option value="20" ${maxPrice === 20 ? "selected" : ""}>حد ≤ $20</option>
+      </select>
+      <select id="radarBatchSize" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px; padding:4px 6px; font-size:0.75rem;">
+        <option value="100" ${batchSize === 100 ? "selected" : ""}>دفعة 100</option>
+        <option value="200" ${batchSize === 200 ? "selected" : ""}>دفعة 200</option>
+      </select>
+      <button id="scanFastNextBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">التالي</button>
+      <button id="scanFastRandBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي</button>
+    </div>
+  `;
+}
+
+function bindRadarControls(currentMode, currentTopK) {
+  const priceEl = document.getElementById("radarMaxPrice");
+  const batchEl = document.getElementById("radarBatchSize");
+  const syncAndRun = (mode) => {
+    radarSettings.maxPrice = Number(priceEl?.value || radarSettings.maxPrice);
+    radarSettings.batchSize = Number(batchEl?.value || radarSettings.batchSize);
+    saveRadarSettings();
+    scanAutoRadar({
+      batchSize: radarSettings.batchSize,
+      mode,
+      maxPrice: radarSettings.maxPrice,
+      topK: currentTopK,
+    });
+  };
+  document.getElementById("scanFastNextBtn")?.addEventListener("click", () => syncAndRun("sequential"));
+  document.getElementById("scanFastRandBtn")?.addEventListener("click", () => syncAndRun("random"));
+}
+
 async function scanAutoRadar(options = {}) {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
 
-  const batchSize = options.batchSize || 100;
+  const batchSize = options.batchSize ?? radarSettings.batchSize;
   const mode = options.mode || "sequential";
-  const maxPrice = options.maxPrice ?? 20;
-  const topK = options.topK ?? 6;
+  const maxPrice = options.maxPrice ?? radarSettings.maxPrice;
+  const topK = options.topK ?? radarSettings.topK;
+
+  radarSettings.batchSize = batchSize;
+  radarSettings.maxPrice = maxPrice;
+  saveRadarSettings();
 
   listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
 
@@ -860,11 +977,11 @@ async function scanAutoRadar(options = {}) {
   sample.forEach(t => radarSeenSession.add(t));
 
   let checked = 0;
-  listEl.innerHTML = `<p class="muted">${label} — فحص سريع لـ ${sample.length} سهم...</p>`;
+  listEl.innerHTML = `<p class="muted">${label} — فحص سريع لـ ${sample.length} سهم (≤$${maxPrice})...</p>`;
 
   const candidates = await mapWithConcurrency(sample, 6, async (ticker) => {
     checked++;
-    if (checked % 10 === 0 || checked === sample.length) {
+    if (checked % 15 === 0 || checked === sample.length) {
       listEl.innerHTML = `<p class="muted">${label} — ${checked}/${sample.length} (${ticker})</p>`;
     }
 
@@ -881,6 +998,7 @@ async function scanAutoRadar(options = {}) {
         ema50: calcEMA(closes, 50),
         rsi: calcRSI(closes, 14),
         vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
+        avwap: calcAnchoredVWAP(history, 20),
         macd: calcMACD(closes),
       } : null;
 
@@ -912,10 +1030,7 @@ async function scanAutoRadar(options = {}) {
   const topResults = candidates.slice(0, topK);
 
   const headerHtml = `
-    <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-      <button id="scanFastNextBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">ضغط 100 التالي</button>
-      <button id="scanFastRandBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي 100</button>
-    </div>
+    ${renderRadarControlsHtml(maxPrice, batchSize)}
     <p class="muted" style="margin-bottom:8px;">${label} — فُحص ${sample.length} (≤$${maxPrice})، الأفضل ${topResults.length}:</p>
   `;
 
@@ -935,8 +1050,7 @@ async function scanAutoRadar(options = {}) {
     });
   }
 
-  document.getElementById("scanFastNextBtn")?.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "sequential", maxPrice, topK }));
-  document.getElementById("scanFastRandBtn")?.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "random", maxPrice, topK }));
+  bindRadarControls(mode, topK);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -973,7 +1087,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const refreshBtn = document.getElementById("refreshBtn");
   const scanBtn = document.getElementById("scanBtn");
   if (scanBtn) {
-    scanBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "sequential", maxPrice: 20, topK: 6 }));
+    scanBtn.addEventListener("click", () => scanAutoRadar({
+      batchSize: radarSettings.batchSize,
+      mode: "sequential",
+      maxPrice: radarSettings.maxPrice,
+      topK: radarSettings.topK,
+    }));
   }
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
