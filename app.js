@@ -773,41 +773,67 @@ async function loadTickerData(ticker) {
   }
 }
 
-async function scanAutoRadar() {
+let radarMemoryCursor = 0;
+
+function getNextRadarBatch(allTickers, batchSize = 50, mode = "sequential") {
+  if (mode === "random") {
+    const copy = [...allTickers];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return { sample: copy.slice(0, batchSize), label: "عشوائي" };
+  }
+
+  let cursor = radarMemoryCursor;
+  try {
+    const saved = parseInt(localStorage.getItem("radarCursor") || "", 10);
+    if (!Number.isNaN(saved) && saved >= 0 && saved < allTickers.length) {
+      cursor = Math.max(cursor, saved);
+    }
+  } catch (e) {}
+
+  const sample = allTickers.slice(cursor, cursor + batchSize);
+  const nextCursor = (cursor + batchSize) % allTickers.length;
+  radarMemoryCursor = nextCursor;
+  try {
+    localStorage.setItem("radarCursor", String(nextCursor));
+  } catch (e) {}
+
+  const batchNum = Math.floor(cursor / batchSize) + 1;
+  const totalBatches = Math.ceil(allTickers.length / batchSize);
+  return { sample, label: `دفعة ${batchNum}/${totalBatches}` };
+}
+
+async function scanAutoRadar(options = {}) {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
 
-  const BATCH_SIZE = 20;
+  const batchSize = options.batchSize || 50; // غيّرها إلى 20 أو 100 حسب رغبتك
+  const mode = options.mode || "sequential"; // "sequential" أو "random"
+
   listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
 
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
-  const allTickers = Object.values(data)
-    .map(item => (item.ticker || "").toUpperCase())
-    .filter(t => t && /^[A-Z]{2,5}$/.test(t))
-    .sort();
+  const allTickers = [...new Set(
+    Object.values(data)
+      .map(item => (item.ticker || "").toUpperCase())
+      .filter(t => t && /^[A-Z]{2,5}$/.test(t))
+  )].sort();
 
   if (allTickers.length === 0) {
     listEl.innerHTML = `<p class="muted">تعذر تحميل قائمة الرموز.</p>`;
     return;
   }
 
-  let cursor = parseInt(localStorage.getItem("radarCursor") || "0", 10);
-  if (Number.isNaN(cursor) || cursor >= allTickers.length) cursor = 0;
-
-  const sample = allTickers.slice(cursor, cursor + BATCH_SIZE);
-  const nextCursor = (cursor + BATCH_SIZE) % allTickers.length;
-  localStorage.setItem("radarCursor", String(nextCursor));
-
-  const batchNum = Math.floor(cursor / BATCH_SIZE) + 1;
-  const totalBatches = Math.ceil(allTickers.length / BATCH_SIZE);
-
+  const { sample, label } = getNextRadarBatch(allTickers, batchSize, mode);
   const results = [];
   let checked = 0;
 
   for (const ticker of sample) {
     checked++;
-    listEl.innerHTML = `<p class="muted">دفعة ${batchNum}/${totalBatches} — فحص ${checked}/${sample.length} (${ticker})</p>`;
+    listEl.innerHTML = `<p class="muted">${label} — فحص ${checked}/${sample.length} (${ticker})</p>`;
 
     try {
       const cik = await fetchCIK(ticker);
@@ -853,12 +879,18 @@ async function scanAutoRadar() {
       }
     } catch (e) {}
 
-    await new Promise(r => setTimeout(r, 700));
+    await new Promise(r => setTimeout(r, 250));
   }
 
   results.sort((a, b) => b.score - a.score);
 
-  const headerHtml = `<p class="muted" style="margin-bottom:8px;">الدفعة ${batchNum}/${totalBatches} (تم فحص ${sample.length} سهم) — اضغط «فحص» للدفعة التالية:</p>`;
+  const headerHtml = `
+    <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+      <button id="scanNext50Btn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">الدفعة التالية (50)</button>
+      <button id="scanRandom50Btn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي (50)</button>
+    </div>
+    <p class="muted" style="margin-bottom:8px;">${label} — تم فحص ${sample.length} سهم (المطابقة: ${results.length})</p>
+  `;
 
   if (results.length === 0) {
     listEl.innerHTML = headerHtml + `<p class="muted">لا توجد نتائج مطابقة في هذه الدفعة.</p>`;
@@ -886,6 +918,11 @@ async function scanAutoRadar() {
       el.addEventListener("click", () => loadTickerData(el.getAttribute("data-ticker")));
     });
   }
+
+  const nextBtn = document.getElementById("scanNext50Btn");
+  const randBtn = document.getElementById("scanRandom50Btn");
+  if (nextBtn) nextBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 50, mode: "sequential" }));
+  if (randBtn) randBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 50, mode: "random" }));
 }
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
