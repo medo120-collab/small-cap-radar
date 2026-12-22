@@ -186,19 +186,6 @@ function calcOBV(closes, volumes) {
   return arr;
 }
 
-function calcAD(closes, highs, lows, volumes) {
-  let ad = 0;
-  const arr = [0];
-  for (let i = 0; i < closes.length; i++) {
-    if (closes[i] == null || highs[i] == null || lows[i] == null) { arr.push(ad); continue; }
-    const range = (highs[i] - lows[i]) || 1;
-    const mfm = ((closes[i] - lows[i]) - (highs[i] - closes[i])) / range;
-    ad += mfm * (volumes[i] || 0);
-    arr.push(ad);
-  }
-  return arr;
-}
-
 function calcAccumulationScore(history) {
   const closes = history.closes;
   const volumes = history.volumes;
@@ -368,6 +355,22 @@ function calcTradeLevels(quote, history) {
     target2: target2.toFixed(2),
     riskReward: ((target1 - refEntry) / risk).toFixed(2),
   };
+}
+
+// بطاقة موحدة للدخول والوقف والأهداف (تُستخدم في الفلتر والرادار)
+function buildLevelsCardHtml(levels, compact = false) {
+  if (!levels) {
+    return `<div style="font-size:0.8rem; color:#94a3b8; margin-top:6px;">بيانات تاريخية غير كافية لحساب مناطق الارتكاز.</div>`;
+  }
+  return `
+    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:8px; padding:${compact ? '6px 8px' : '10px 12px'}; margin-top:8px; font-size:${compact ? '0.8rem' : '0.9rem'}; color:#e2e8f0;">
+      ${levels.isExtended ? '<div style="color:#f59e0b; font-size:0.78rem; margin-bottom:4px;">⚠️ موجة ممتدة (انتظر قاعدة)</div>' : ''}
+      <div>الدخول: $${levels.entryLow} - $${levels.entryHigh}</div>
+      <div style="color:#ef4444;">وقف: $${levels.stopLoss}</div>
+      <div style="color:#22c55e;">هدف1: $${levels.target1} | هدف2: $${levels.target2}</div>
+      <div>R:R: ${levels.riskReward}</div>
+    </div>
+  `;
 }
 
 // ===== التقييم (100 نقطة) =====
@@ -597,16 +600,11 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
     }
 
     const levels = calcTradeLevels(quote, history);
-    let levelsHtml = "";
-    if (levels) {
-      levelsHtml = `
-        <hr style="margin:10px 0; border-color:#1e293b;">
-        <p><strong>مناطق الارتكاز والصفقة:</strong> ${levels.isExtended ? '<span style="color:#f59e0b;">(موجة ممتدة — انتظر قاعدة)</span>' : '<span style="color:#22c55e;">(ضمن نطاق ارتكاز)</span>'}</p>
-        <p><strong>منطقة الدخول:</strong> $${levels.entryLow} - $${levels.entryHigh}</p>
-        <p><strong>وقف الخسارة:</strong> <span style="color:#ef4444;">$${levels.stopLoss}</span></p>
-        <p><strong>الأهداف:</strong> <span style="color:#22c55e;">$${levels.target1}</span> / <span style="color:#22c55e;">$${levels.target2}</span> (R:R = ${levels.riskReward})</p>
-      `;
-    }
+    const levelsHtml = `
+      <hr style="margin:10px 0; border-color:#1e293b;">
+      <p><strong>مناطق الدخول والوقف والأهداف (نفس الرادار):</strong></p>
+      ${buildLevelsCardHtml(levels, false)}
+    `;
 
     let indicatorsHtml = "";
     if (indicators) {
@@ -928,14 +926,7 @@ async function scanAutoRadar(options = {}) {
       <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.rating === 'ارتكاز قوي' ? '#22c55e' : '#f59e0b'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price.toFixed(2)} | التغير: ${r.changePercent?.toFixed(2) || '—'}% | تجميع: ${r.accScore}/10</div>
-        ${r.levels ? `
-          <div style="font-size:0.8rem; margin-top:6px; color:#e2e8f0;">
-            <div>الدخول: $${r.levels.entryLow} - $${r.levels.entryHigh}</div>
-            <div style="color:#ef4444;">وقف: $${r.levels.stopLoss}</div>
-            <div style="color:#22c55e;">هدف1: $${r.levels.target1} | هدف2: $${r.levels.target2}</div>
-            <div>R:R: ${r.levels.riskReward}</div>
-          </div>
-        ` : ''}
+        ${buildLevelsCardHtml(r.levels, true)}
       </div>
     `).join("");
 
