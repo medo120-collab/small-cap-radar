@@ -808,7 +808,7 @@ async function scanAutoRadar() {
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
   const allTickers = Object.values(data).map(item => item.ticker).filter(t => t && t.length <= 5);
-  const sample = allTickers.slice(0, 100);
+  const sample = allTickers.sort(() => 0.5 - Math.random()).slice(0, 300);
   const results = [];
 
   for (const ticker of sample) {
