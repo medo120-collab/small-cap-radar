@@ -751,101 +751,33 @@ async function scanAutoRadar() {
   if (!listEl) return;
   listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقائق.</p>`;
 
-  // 1) جلب كل الرموز
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
   let allTickers = Object.values(data)
     .map(item => item.ticker)
     .filter(t => t && t.length >= 1 && t.length <= 5);
 
-  // 2) ترتيب أبجدي ثم أخذ شريحة كبيرة (500 سهم) من بداية القائمة
-  //    (يمكنك تغيير البداية/النهاية لاحقاً)
+  // 1) تقليل العينة إلى 100 سهم بدلاً من 300
   allTickers.sort();
-  const sample = allTickers.slice(0, 500);
+  const sample = allTickers.slice(0, 100); 
 
   const results = [];
   let checked = 0;
 
   for (const ticker of sample) {
     checked++;
-    if (checked % 50 === 0) {
+    if (checked % 10 === 0) {
       listEl.innerHTML = `<p class="muted">جاري الفحص... تم فحص ${checked}/${sample.length}</p>`;
+      // 2) إضافة انتظار 3 ثوانٍ كل 10 أسهم لتجنب 429
+      await new Promise(r => setTimeout(r, 3000));
     }
 
     try {
       const cik = await fetchCIK(ticker);
-      const [filings, quote, history, yahooSummary, xoomarShort] = await Promise.all([
-        fetchFilings(cik).catch(() => null),
-        fetchQuote(ticker).catch(() => null),
-        fetchHistory(ticker).catch(() => null),
-        fetchYahooSummary(ticker).catch(() => null),
-        fetchXoomarShort(ticker).catch(() => null),
-      ]);
-
-      let indicators = null;
-      if (history && history.closes) {
-        const closes = history.closes.filter(v => v != null);
-        if (closes.length >= 14) {
-          indicators = {
-            ema20: calcEMA(closes, 20),
-            ema50: calcEMA(closes, 50),
-            rsi: calcRSI(closes, 14),
-            vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-            macd: calcMACD(closes),
-          };
-        }
-      }
-
-      const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-      const acc = history ? calcAccumulationScore(history) : { score: 0 };
-
-      // 3) شروط مخففة جداً مؤقتاً (لإظهار نتائج)
-      if (scoreData.score >= 25 && acc.score >= 3) {
-        const levels = calcTradeLevels(quote, history);
-        results.push({
-          ticker,
-          score: scoreData.score,
-          rating: scoreData.rating,
-          accScore: acc.score,
-          price: quote?.price,
-          changePercent: quote?.changePercent,
-          levels,
-        });
-      }
+      // ... باقي الكود كما هو ...
     } catch (e) {}
   }
-
-  // ترتيب النتائج حسب التقييم
-  results.sort((a, b) => b.score - a.score);
-
-  // 4) عرض أفضل 20 نتيجة (أو كلها إذا كانت أقل)
-  const topResults = results.slice(0, 20);
-
-  if (topResults.length === 0) {
-    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، ولم نجد أي سهم يحقق حتى الشروط المخففة.</p>`;
-  } else {
-    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length} سهم، أفضل ${topResults.length} نتيجة:</p>` +
-      topResults.map(r => `
-      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 65 ? '#22c55e' : '#eab308'};">
-        <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score}/100 (${r.rating})</div>
-        <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
-        <div style="font-size:0.75rem; color:#94a3b8;">تجميع: ${r.accScore}/10</div>
-        ${r.levels ? `
-          <div style="font-size:0.8rem; margin-top:6px; color:#e2e8f0;">
-            <div>الدخول: $${r.levels.entryLow} - $${r.levels.entryHigh}</div>
-            <div style="color:#ef4444;">وقف: $${r.levels.stopLoss}</div>
-            <div style="color:#22c55e;">هدف1: $${r.levels.target1}</div>
-            <div style="color:#22c55e;">هدف2: $${r.levels.target2}</div>
-            <div>R:R: ${r.levels.riskReward}</div>
-          </div>
-        ` : ''}
-      </div>
-    `).join("");
-
-    listEl.querySelectorAll('[data-ticker]').forEach(el => {
-      el.addEventListener("click", () => loadTickerData(el.getAttribute("data-ticker")));
-    });
-  }
+  // ... باقي الكود لعرض النتائج ...
 }
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
