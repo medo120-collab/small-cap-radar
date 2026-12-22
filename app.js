@@ -9,6 +9,8 @@ const FINNHUB_PROFILE_URL = `${WORKER_URL}/finnhub-profile`;
 
 let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
 let chartInstance = null;
+const radarSeenSession = new Set();
+let radarMemoryCursor = 0;
 
 // ===== جلب البيانات =====
 async function fetchCIK(ticker) {
@@ -180,6 +182,19 @@ function calcOBV(closes, volumes) {
     if (closes[i] > closes[i - 1]) obv += volumes[i] || 0;
     else if (closes[i] < closes[i - 1]) obv -= volumes[i] || 0;
     arr.push(obv);
+  }
+  return arr;
+}
+
+function calcAD(closes, highs, lows, volumes) {
+  let ad = 0;
+  const arr = [0];
+  for (let i = 0; i < closes.length; i++) {
+    if (closes[i] == null || highs[i] == null || lows[i] == null) { arr.push(ad); continue; }
+    const range = (highs[i] - lows[i]) || 1;
+    const mfm = ((closes[i] - lows[i]) - (highs[i] - closes[i])) / range;
+    ad += mfm * (volumes[i] || 0);
+    arr.push(ad);
   }
   return arr;
 }
@@ -773,44 +788,60 @@ async function loadTickerData(ticker) {
   }
 }
 
-let radarMemoryCursor = 0;
+function getNextRadarBatch(allTickers, batchSize = 100, mode = "sequential") {
+  const unseen = allTickers.filter(t => !radarSeenSession.has(t));
+  const pool = unseen.length >= batchSize ? unseen : allTickers;
+  if (unseen.length < batchSize) radarSeenSession.clear();
 
-function getNextRadarBatch(allTickers, batchSize = 50, mode = "sequential") {
   if (mode === "random") {
-    const copy = [...allTickers];
+    const copy = [...pool];
     for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [copy[i], copy[j]] = [copy[j], copy[i]];
     }
-    return { sample: copy.slice(0, batchSize), label: "عشوائي" };
+    return { sample: copy.slice(0, batchSize), label: "عشوائي مضغوط" };
   }
 
   let cursor = radarMemoryCursor;
   try {
     const saved = parseInt(localStorage.getItem("radarCursor") || "", 10);
-    if (!Number.isNaN(saved) && saved >= 0 && saved < allTickers.length) {
+    if (!Number.isNaN(saved) && saved >= 0 && saved < pool.length) {
       cursor = Math.max(cursor, saved);
     }
   } catch (e) {}
 
-  const sample = allTickers.slice(cursor, cursor + batchSize);
-  const nextCursor = (cursor + batchSize) % allTickers.length;
+  const sample = pool.slice(cursor, cursor + batchSize);
+  const nextCursor = (cursor + batchSize) % pool.length;
   radarMemoryCursor = nextCursor;
-  try {
-    localStorage.setItem("radarCursor", String(nextCursor));
-  } catch (e) {}
+  try { localStorage.setItem("radarCursor", String(nextCursor)); } catch (e) {}
 
   const batchNum = Math.floor(cursor / batchSize) + 1;
-  const totalBatches = Math.ceil(allTickers.length / batchSize);
+  const totalBatches = Math.max(1, Math.ceil(pool.length / batchSize));
   return { sample, label: `دفعة ${batchNum}/${totalBatches}` };
+}
+
+async function mapWithConcurrency(items, limit, workerFn) {
+  const out = [];
+  let idx = 0;
+  async function runner() {
+    while (idx < items.length) {
+      const current = items[idx++];
+      const res = await workerFn(current);
+      if (res) out.push(res);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runner));
+  return out;
 }
 
 async function scanAutoRadar(options = {}) {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
 
-  const batchSize = options.batchSize || 50; // غيّرها إلى 20 أو 100 حسب رغبتك
-  const mode = options.mode || "sequential"; // "sequential" أو "random"
+  const batchSize = options.batchSize || 100;
+  const mode = options.mode || "sequential";
+  const maxPrice = options.maxPrice ?? 20;
+  const topK = options.topK ?? 6;
 
   listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
 
@@ -822,41 +853,38 @@ async function scanAutoRadar(options = {}) {
       .filter(t => t && /^[A-Z]{2,5}$/.test(t))
   )].sort();
 
-  if (allTickers.length === 0) {
+  if (!allTickers.length) {
     listEl.innerHTML = `<p class="muted">تعذر تحميل قائمة الرموز.</p>`;
     return;
   }
 
   const { sample, label } = getNextRadarBatch(allTickers, batchSize, mode);
-  const results = [];
-  let checked = 0;
+  sample.forEach(t => radarSeenSession.add(t));
 
-  for (const ticker of sample) {
+  let checked = 0;
+  listEl.innerHTML = `<p class="muted">${label} — فحص سريع لـ ${sample.length} سهم...</p>`;
+
+  const candidates = await mapWithConcurrency(sample, 6, async (ticker) => {
     checked++;
-    listEl.innerHTML = `<p class="muted">${label} — فحص ${checked}/${sample.length} (${ticker})</p>`;
+    if (checked % 10 === 0 || checked === sample.length) {
+      listEl.innerHTML = `<p class="muted">${label} — ${checked}/${sample.length} (${ticker})</p>`;
+    }
 
     try {
-      const cik = await fetchCIK(ticker);
       const [quote, history] = await Promise.all([
         fetchQuote(ticker).catch(() => null),
         fetchHistory(ticker).catch(() => null),
       ]);
+      if (!quote || !quote.price || quote.price > maxPrice) return null;
 
-      if (!quote) continue;
-
-      let indicators = null;
-      if (history && history.closes) {
-        const closes = history.closes.filter(v => v != null);
-        if (closes.length >= 14) {
-          indicators = {
-            ema20: calcEMA(closes, 20),
-            ema50: calcEMA(closes, 50),
-            rsi: calcRSI(closes, 14),
-            vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-            macd: calcMACD(closes),
-          };
-        }
-      }
+      const closes = history?.closes?.filter(v => v != null) || [];
+      const indicators = closes.length >= 14 ? {
+        ema20: calcEMA(closes, 20),
+        ema50: calcEMA(closes, 50),
+        rsi: calcRSI(closes, 14),
+        vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
+        macd: calcMACD(closes),
+      } : null;
 
       const acc = history ? calcAccumulationScore(history) : { score: 0 };
       let quickScore = acc.score;
@@ -865,49 +893,46 @@ async function scanAutoRadar(options = {}) {
       if (quote.volume && quote.volume > 1000000) quickScore += 4;
       if (indicators?.rsi > 50 && indicators?.rsi < 70) quickScore += 3;
 
-      if (acc.score >= 2 || quickScore >= 8) {
-        const levels = calcTradeLevels(quote, history);
-        results.push({
-          ticker,
-          score: quickScore,
-          rating: quickScore >= 15 ? "مرشح قوي" : quickScore >= 8 ? "مراقبة" : "ضعيف",
-          accScore: acc.score,
-          price: quote?.price,
-          changePercent: quote?.changePercent,
-          levels,
-        });
-      }
-    } catch (e) {}
+      const levels = calcTradeLevels(quote, history);
+      if (quickScore < 10 && acc.score < 3) return null;
 
-    await new Promise(r => setTimeout(r, 250));
-  }
+      return {
+        ticker,
+        score: quickScore,
+        rating: levels?.isExtended ? "موجة ممتدة" : quickScore >= 15 ? "ارتكاز قوي" : "مراقبة",
+        accScore: acc.score,
+        price: quote.price,
+        changePercent: quote.changePercent,
+        levels,
+      };
+    } catch (e) {
+      return null;
+    }
+  });
 
-  results.sort((a, b) => b.score - a.score);
+  candidates.sort((a, b) => b.score - a.score);
+  const topResults = candidates.slice(0, topK);
 
   const headerHtml = `
     <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-      <button id="scanNext50Btn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">الدفعة التالية (50)</button>
-      <button id="scanRandom50Btn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي (50)</button>
+      <button id="scanFastNextBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">ضغط 100 التالي</button>
+      <button id="scanFastRandBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.75rem;">عشوائي 100</button>
     </div>
-    <p class="muted" style="margin-bottom:8px;">${label} — تم فحص ${sample.length} سهم (المطابقة: ${results.length})</p>
+    <p class="muted" style="margin-bottom:8px;">${label} — فُحص ${sample.length} (≤$${maxPrice})، الأفضل ${topResults.length}:</p>
   `;
 
-  if (results.length === 0) {
-    listEl.innerHTML = headerHtml + `<p class="muted">لا توجد نتائج مطابقة في هذه الدفعة.</p>`;
+  if (!topResults.length) {
+    listEl.innerHTML = headerHtml + `<p class="muted">لا توجد أسهم مضغوطة مطابقة في هذه الدفعة.</p>`;
   } else {
-    listEl.innerHTML = headerHtml +
-      results.map(r => `
-      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 15 ? '#22c55e' : '#eab308'};">
+    listEl.innerHTML = headerHtml + topResults.map(r => `
+      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.rating === 'ارتكاز قوي' ? '#22c55e' : '#f59e0b'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
-        <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
-        <div style="font-size:0.75rem; color:#94a3b8;">تجميع: ${r.accScore}/10</div>
+        <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price.toFixed(2)} | التغير: ${r.changePercent?.toFixed(2) || '—'}% | تجميع: ${r.accScore}/10</div>
         ${r.levels ? `
           <div style="font-size:0.8rem; margin-top:6px; color:#e2e8f0;">
-            ${r.levels.isExtended ? '<div style="color:#f59e0b; font-size:0.75rem;">⚠️ موجة ممتدة (انتظر قاعدة)</div>' : ''}
             <div>الدخول: $${r.levels.entryLow} - $${r.levels.entryHigh}</div>
             <div style="color:#ef4444;">وقف: $${r.levels.stopLoss}</div>
-            <div style="color:#22c55e;">هدف1: $${r.levels.target1}</div>
-            <div style="color:#22c55e;">هدف2: $${r.levels.target2}</div>
+            <div style="color:#22c55e;">هدف1: $${r.levels.target1} | هدف2: $${r.levels.target2}</div>
             <div>R:R: ${r.levels.riskReward}</div>
           </div>
         ` : ''}
@@ -919,11 +944,10 @@ async function scanAutoRadar(options = {}) {
     });
   }
 
-  const nextBtn = document.getElementById("scanNext50Btn");
-  const randBtn = document.getElementById("scanRandom50Btn");
-  if (nextBtn) nextBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 50, mode: "sequential" }));
-  if (randBtn) randBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 50, mode: "random" }));
+  document.getElementById("scanFastNextBtn")?.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "sequential", maxPrice, topK }));
+  document.getElementById("scanFastRandBtn")?.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "random", maxPrice, topK }));
 }
+
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
@@ -957,7 +981,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const refreshBtn = document.getElementById("refreshBtn");
   const scanBtn = document.getElementById("scanBtn");
-  if (scanBtn) scanBtn.addEventListener("click", scanAutoRadar);
+  if (scanBtn) {
+    scanBtn.addEventListener("click", () => scanAutoRadar({ batchSize: 100, mode: "sequential", maxPrice: 20, topK: 6 }));
+  }
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       const lastTicker = localStorage.getItem("lastTicker");
