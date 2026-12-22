@@ -749,7 +749,7 @@ async function loadTickerData(ticker) {
 async function scanAutoRadar() {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
-  listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقائق.</p>`;
+  listEl.innerHTML = `<p class="muted">جاري الفحص... (15 سهم)</p>`;
 
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
@@ -757,31 +757,26 @@ async function scanAutoRadar() {
     .map(item => item.ticker)
     .filter(t => t && t.length >= 1 && t.length <= 5);
 
-  // 50 سهم فقط لتقليل الضغط
-  allTickers.sort();
-  const sample = allTickers.slice(0, 50);
+  // 15 سهم فقط (شريحة عشوائية لتجربة أنواع مختلفة)
+  const sample = allTickers.sort(() => 0.5 - Math.random()).slice(0, 15);
 
   const results = [];
   let checked = 0;
 
   for (const ticker of sample) {
     checked++;
-    if (checked % 5 === 0) {
-      listEl.innerHTML = `<p class="muted">جاري الفحص... تم فحص ${checked}/${sample.length}</p>`;
-      // انتظار 2 ثانية كل 5 أسهم
-      await new Promise(r => setTimeout(r, 2000));
-    }
+    listEl.innerHTML = `<p class="muted">جاري الفحص... ${checked}/${sample.length} (${ticker})</p>`;
 
     try {
       const cik = await fetchCIK(ticker);
-      // نكتفي بـ SEC + Yahoo History (الأسعار والتاريخ)
+      // 3 طلبات فقط لكل سهم: Filings + Quote + History
       const [filings, quote, history] = await Promise.all([
         fetchFilings(cik).catch(() => null),
         fetchQuote(ticker).catch(() => null),
         fetchHistory(ticker).catch(() => null),
       ]);
 
-      if (!quote || !history) continue; // تخطي إذا لا توجد بيانات
+      if (!quote) continue;
 
       let indicators = null;
       if (history && history.closes) {
@@ -797,23 +792,21 @@ async function scanAutoRadar() {
         }
       }
 
-      // نحسب فقط المؤشرات الفنية وسكور التجميع (بدون ياهو سمرى أو شورت)
+      // تقييم مبسط (بدون ياهو سمرى/شورت)
       const acc = history ? calcAccumulationScore(history) : { score: 0 };
-      
-      // تقييم مبسط: سكور التجميع (10) + الزخم (15)
-      let quickScore = acc.score; // 0-10
+      let quickScore = acc.score;
       if (quote.changePercent > 5) quickScore += 8;
       else if (quote.changePercent > 2) quickScore += 4;
       if (quote.volume && quote.volume > 1000000) quickScore += 4;
       if (indicators?.rsi > 50 && indicators?.rsi < 70) quickScore += 3;
 
-      // شروط مخففة جداً: سكور تجميع >= 3 و تقييم سريع >= 10
-      if (acc.score >= 3 && quickScore >= 10) {
+      // شروط مخففة جداً لضمان الظهور
+      if (acc.score >= 2 || quickScore >= 8) {
         const levels = calcTradeLevels(quote, history);
         results.push({
           ticker,
           score: quickScore,
-          rating: quickScore >= 15 ? "مرشح قوي" : quickScore >= 10 ? "مراقبة" : "ضعيف",
+          rating: quickScore >= 15 ? "مرشح قوي" : quickScore >= 8 ? "مراقبة" : "ضعيف",
           accScore: acc.score,
           price: quote?.price,
           changePercent: quote?.changePercent,
@@ -821,16 +814,18 @@ async function scanAutoRadar() {
         });
       }
     } catch (e) {}
+
+    // انتظار ثانية بين كل سهم وآخر
+    await new Promise(r => setTimeout(r, 1000));
   }
 
   results.sort((a, b) => b.score - a.score);
-  const topResults = results.slice(0, 20);
 
-  if (topResults.length === 0) {
-    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، ولم نجد أي سهم يحقق الشروط المخففة.</p>`;
+  if (results.length === 0) {
+    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، لم نجد نتائج مطابقة.</p>`;
   } else {
-    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length} سهم، أفضل ${topResults.length} نتيجة:</p>` +
-      topResults.map(r => `
+    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length}، أفضل النتائج:</p>` +
+      results.map(r => `
       <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 15 ? '#22c55e' : '#eab308'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
