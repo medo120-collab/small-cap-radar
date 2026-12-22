@@ -776,29 +776,42 @@ async function loadTickerData(ticker) {
 async function scanAutoRadar() {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
-  listEl.innerHTML = `<p class="muted">جاري الفحص... (من منتصف القائمة)</p>`;
+
+  const BATCH_SIZE = 20;
+  listEl.innerHTML = `<p class="muted">جاري تحميل قائمة الرموز...</p>`;
 
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
-  let allTickers = Object.values(data)
-    .map(item => item.ticker)
-    .filter(t => t && t.length >= 2 && t.length <= 5);
+  const allTickers = Object.values(data)
+    .map(item => (item.ticker || "").toUpperCase())
+    .filter(t => t && /^[A-Z]{2,5}$/.test(t))
+    .sort();
 
-  allTickers.sort();
-  const mid = Math.floor(allTickers.length / 2);
-  const sample = allTickers.slice(mid, mid + 20);
+  if (allTickers.length === 0) {
+    listEl.innerHTML = `<p class="muted">تعذر تحميل قائمة الرموز.</p>`;
+    return;
+  }
+
+  let cursor = parseInt(localStorage.getItem("radarCursor") || "0", 10);
+  if (Number.isNaN(cursor) || cursor >= allTickers.length) cursor = 0;
+
+  const sample = allTickers.slice(cursor, cursor + BATCH_SIZE);
+  const nextCursor = (cursor + BATCH_SIZE) % allTickers.length;
+  localStorage.setItem("radarCursor", String(nextCursor));
+
+  const batchNum = Math.floor(cursor / BATCH_SIZE) + 1;
+  const totalBatches = Math.ceil(allTickers.length / BATCH_SIZE);
 
   const results = [];
   let checked = 0;
 
   for (const ticker of sample) {
     checked++;
-    listEl.innerHTML = `<p class="muted">جاري الفحص... ${checked}/${sample.length} (${ticker})</p>`;
+    listEl.innerHTML = `<p class="muted">دفعة ${batchNum}/${totalBatches} — فحص ${checked}/${sample.length} (${ticker})</p>`;
 
     try {
       const cik = await fetchCIK(ticker);
-      const [filings, quote, history] = await Promise.all([
-        fetchFilings(cik).catch(() => null),
+      const [quote, history] = await Promise.all([
         fetchQuote(ticker).catch(() => null),
         fetchHistory(ticker).catch(() => null),
       ]);
@@ -840,15 +853,17 @@ async function scanAutoRadar() {
       }
     } catch (e) {}
 
-    await new Promise(r => setTimeout(r, 1000));
+    await new Promise(r => setTimeout(r, 700));
   }
 
   results.sort((a, b) => b.score - a.score);
 
+  const headerHtml = `<p class="muted" style="margin-bottom:8px;">الدفعة ${batchNum}/${totalBatches} (تم فحص ${sample.length} سهم) — اضغط «فحص» للدفعة التالية:</p>`;
+
   if (results.length === 0) {
-    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، لم نجد نتائج مطابقة.</p>`;
+    listEl.innerHTML = headerHtml + `<p class="muted">لا توجد نتائج مطابقة في هذه الدفعة.</p>`;
   } else {
-    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length}، أفضل النتائج:</p>` +
+    listEl.innerHTML = headerHtml +
       results.map(r => `
       <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 15 ? '#22c55e' : '#eab308'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score} (${r.rating})</div>
@@ -872,7 +887,6 @@ async function scanAutoRadar() {
     });
   }
 }
-
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
