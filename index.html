@@ -21,7 +21,7 @@
       <button id="scanBtn" class="secondary" type="button" style="padding:4px 8px; font-size:0.8rem;">فحص</button>
     </div>
     <div id="radarList" style="font-size:0.85rem;">
-      <p class="muted">اضغط "فحص" لبدء الرادار المضغوط (100 سهم ← أفضل 6).</p>
+      <p class="muted">اضغط "فحص" لبدء الرادار المضغوط (≤$10 افتراضياً ← أفضل 6).</p>
     </div>
   </aside>
 
@@ -55,7 +55,7 @@
       <article class="panel">
         <h2>تحليل السهم</h2>
         <p class="muted">اختر رمزاً من قائمة المتابعة لعرض أقسام التحليل ومناطق الدخول والوقف والأهداف.</p>
-        <div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>EMA 20 / 50</span></div>
+        <div class="chips"><span>Short Interest</span><span>CTB / Borrow</span><span>Float</span><span>RSI</span><span>VWAP</span><span>Anchored VWAP</span><span>ATR</span><span>EMA 20 / 50</span></div>
         <div id="chartContainer" style="height: 350px; margin-top: 16px; border-radius: 8px; overflow: hidden;"></div>
         <div id="analysisResults" class="results" style="margin-top: 16px;"></div>
       </article>
@@ -66,12 +66,9 @@
         <div id="filingsResults" class="results"></div>
       </article>
     </section>
-    <footer>Small Cap Radar • نسخة تأسيسية • بيانات السوق من مصادر عامة</footer>
+    <footer>Small Cap Radar • نسخة v7 • بيانات السوق من مصادر عامة</footer>
   </main>
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
-```[cite: 1, 2, 3]
-
-بعد الحفظ والرفع، نفّذ `Ctrl+Shift+R` ثم افتح رمزاً مثل `BRSP` للتأكد من ظهور بطاقة الدخول والوقف والأهداف داخل قسم `تحليل السهم` بنفس تنسيق الرادار[cite: 1, 2, 5].
