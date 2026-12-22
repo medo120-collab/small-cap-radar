@@ -749,16 +749,18 @@ async function loadTickerData(ticker) {
 async function scanAutoRadar() {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
-  listEl.innerHTML = `<p class="muted">جاري الفحص... (15 سهم)</p>`;
+  listEl.innerHTML = `<p class="muted">جاري الفحص... (من منتصف القائمة)</p>`;
 
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
   let allTickers = Object.values(data)
     .map(item => item.ticker)
-    .filter(t => t && t.length >= 1 && t.length <= 5);
+    .filter(t => t && t.length >= 2 && t.length <= 5);
 
-  // 15 سهم فقط (شريحة عشوائية لتجربة أنواع مختلفة)
-  const sample = allTickers.sort(() => 0.5 - Math.random()).slice(0, 15);
+  // نأخذ 20 سهماً من منتصف القائمة (أسهم صغيرة حقيقية)
+  allTickers.sort();
+  const mid = Math.floor(allTickers.length / 2);
+  const sample = allTickers.slice(mid, mid + 20);
 
   const results = [];
   let checked = 0;
@@ -769,14 +771,13 @@ async function scanAutoRadar() {
 
     try {
       const cik = await fetchCIK(ticker);
-      // 3 طلبات فقط لكل سهم: Filings + Quote + History
       const [filings, quote, history] = await Promise.all([
         fetchFilings(cik).catch(() => null),
         fetchQuote(ticker).catch(() => null),
         fetchHistory(ticker).catch(() => null),
       ]);
 
-      if (!quote) continue;
+      if (!quote) continue; // تخطي إذا فشل السعر
 
       let indicators = null;
       if (history && history.closes) {
@@ -792,7 +793,6 @@ async function scanAutoRadar() {
         }
       }
 
-      // تقييم مبسط (بدون ياهو سمرى/شورت)
       const acc = history ? calcAccumulationScore(history) : { score: 0 };
       let quickScore = acc.score;
       if (quote.changePercent > 5) quickScore += 8;
@@ -800,7 +800,7 @@ async function scanAutoRadar() {
       if (quote.volume && quote.volume > 1000000) quickScore += 4;
       if (indicators?.rsi > 50 && indicators?.rsi < 70) quickScore += 3;
 
-      // شروط مخففة جداً لضمان الظهور
+      // شروط مخففة جداً
       if (acc.score >= 2 || quickScore >= 8) {
         const levels = calcTradeLevels(quote, history);
         results.push({
@@ -815,7 +815,7 @@ async function scanAutoRadar() {
       }
     } catch (e) {}
 
-    // انتظار ثانية بين كل سهم وآخر
+    // انتظار ثانية واحدة بين كل سهم
     await new Promise(r => setTimeout(r, 1000));
   }
 
