@@ -746,74 +746,26 @@ async function loadTickerData(ticker) {
   }
 }
 
-async function addTicker(ticker) {
-  const msgEl = document.getElementById("searchMessage");
-  if (!ticker) {
-    if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً.";
-    return;
-  }
-  if (watchList.includes(ticker)) {
-    if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً، جاري تحديث بياناته...";
-    await loadTickerData(ticker);
-    return;
-  }
-  try {
-    if (msgEl) msgEl.textContent = "جاري التحقق وجلب البيانات...";
-    const cik = await fetchCIK(ticker);
-    const [financials, filings, quote, history, yahooSummary, xoomarShort, news, fhProfile] = await Promise.all([
-      fetchFinancials(cik),
-      fetchFilings(cik),
-      fetchQuote(ticker).catch(() => null),
-      fetchHistory(ticker).catch(() => null),
-      fetchYahooSummary(ticker),
-      fetchXoomarShort(ticker),
-      fetchNews(ticker).catch(() => []),
-      fetchFinnhubProfile(ticker),
-    ]);
-
-    let indicators = null;
-    if (history && history.closes) {
-      const closes = history.closes.filter(v => v != null);
-      if (closes.length >= 14) {
-        indicators = {
-          ema20: calcEMA(closes, 20),
-          ema50: calcEMA(closes, 50),
-          rsi: calcRSI(closes, 14),
-          vwap: calcVWAP(history.closes, history.volumes, history.highs, history.lows),
-          macd: calcMACD(closes),
-        };
-      }
-    }
-
-    const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    watchList.push(ticker);
-    localStorage.setItem("watchList", JSON.stringify(watchList));
-    renderWatchList();
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile);
-    renderChart(history);
-    updateStats(quote, scoreData);
-    setConnectedStatus();
-    if (msgEl) msgEl.textContent = `تم جلب البيانات بنجاح لـ ${ticker}.`;
-  } catch (err) {
-    console.error(err);
-    if (msgEl) msgEl.textContent = "لم يتم العثور على الرمز أو حدث خطأ.";
-  }
-}
-
 async function scanAutoRadar() {
   const listEl = document.getElementById("radarList");
   if (!listEl) return;
   listEl.innerHTML = `<p class="muted">جاري الفحص... قد يستغرق دقائق.</p>`;
 
+  // 1) جلب كل الرموز
   const res = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
   const data = await res.json();
-  const allTickers = Object.values(data).map(item => item.ticker).filter(t => t && t.length <= 5);
-  
-  // عينة عشوائية من 300 سهم (تشمل شركات صغيرة)
-  const sample = allTickers.sort(() => 0.5 - Math.random()).slice(0, 300);
-  const results = [];
+  let allTickers = Object.values(data)
+    .map(item => item.ticker)
+    .filter(t => t && t.length >= 1 && t.length <= 5);
 
+  // 2) ترتيب أبجدي ثم أخذ شريحة كبيرة (500 سهم) من بداية القائمة
+  //    (يمكنك تغيير البداية/النهاية لاحقاً)
+  allTickers.sort();
+  const sample = allTickers.slice(0, 500);
+
+  const results = [];
   let checked = 0;
+
   for (const ticker of sample) {
     checked++;
     if (checked % 50 === 0) {
@@ -847,8 +799,8 @@ async function scanAutoRadar() {
       const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
       const acc = history ? calcAccumulationScore(history) : { score: 0 };
 
-      // شروط مخففة مؤقتاً للتجربة (أعدها لـ 65 و 7 لاحقاً)
-      if (scoreData.score >= 45 && acc.score >= 5) {
+      // 3) شروط مخففة جداً مؤقتاً (لإظهار نتائج)
+      if (scoreData.score >= 25 && acc.score >= 3) {
         const levels = calcTradeLevels(quote, history);
         results.push({
           ticker,
@@ -863,14 +815,18 @@ async function scanAutoRadar() {
     } catch (e) {}
   }
 
+  // ترتيب النتائج حسب التقييم
   results.sort((a, b) => b.score - a.score);
 
-  if (results.length === 0) {
-    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، لا توجد أسهم تحقق الشروط حالياً.</p>`;
+  // 4) عرض أفضل 20 نتيجة (أو كلها إذا كانت أقل)
+  const topResults = results.slice(0, 20);
+
+  if (topResults.length === 0) {
+    listEl.innerHTML = `<p class="muted">تم فحص ${sample.length} سهم، ولم نجد أي سهم يحقق حتى الشروط المخففة.</p>`;
   } else {
-    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length} سهم، وُجد ${results.length} تنبيه:</p>` +
-      results.map(r => `
-      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 80 ? '#22c55e' : '#eab308'};">
+    listEl.innerHTML = `<p class="muted" style="margin-bottom:8px;">تم فحص ${sample.length} سهم، أفضل ${topResults.length} نتيجة:</p>` +
+      topResults.map(r => `
+      <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${r.score >= 65 ? '#22c55e' : '#eab308'};">
         <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${r.ticker}">${r.ticker} — ${r.score}/100 (${r.rating})</div>
         <div style="font-size:0.75rem; color:#94a3b8;">السعر: $${r.price?.toFixed(2) || '—'} | التغير: ${r.changePercent?.toFixed(2) || '—'}%</div>
         <div style="font-size:0.75rem; color:#94a3b8;">تجميع: ${r.accScore}/10</div>
