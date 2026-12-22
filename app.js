@@ -114,6 +114,7 @@ async function fetchFinnhubProfile(ticker) {
     return await res.json();
   } catch (e) { return null; }
 }
+
 // ===== المؤشرات الفنية =====
 function calcEMAArray(closes, period) {
   const result = [];
@@ -326,10 +327,13 @@ function analyzeFilings(filings) {
       }
     }
   }
-    const uniqueFlags = [...new Set(flags)].slice(0, 3);
+  const uniqueFlags = [...new Set(flags)].slice(0, 3);
   return { dilutionRisk, flags: uniqueFlags };
-  function calcTradeLevels(quote, history) {
-  if (!quote || !history || !history.closes) return null;
+}
+
+// ===== حساب مناطق الدخول والوقف والأهداف (الارتكاز الفعلي) =====
+function calcTradeLevels(quote, history) {
+  if (!quote || !history?.closes) return null;
   const closes = history.closes.filter(v => v != null);
   const highs = history.highs.filter(v => v != null);
   const lows = history.lows.filter(v => v != null);
@@ -340,23 +344,34 @@ function analyzeFilings(filings) {
   const last10Low = Math.min(...lows.slice(-10));
   const last20High = Math.max(...highs.slice(-20));
 
-  const entryLow = currentPrice;
-  const entryHigh = Math.max(currentPrice, last10High);
-  const stopByPercent = entryHigh * 0.93;
-  const stopLoss = Math.max(last10Low, stopByPercent);
-  const target1 = Math.max(last20High, entryHigh * 1.10);
-  const target2 = Math.max(last20High * 1.10, entryHigh * 1.20);
+  // رفض التمدد المفرط كمنطقة ارتكاز مباشرة
+  const extensionFromLow = ((currentPrice - last10Low) / Math.max(last10Low, 0.01)) * 100;
+  const isExtended = extensionFromLow > 45;
+
+  const entryLow = isExtended
+    ? +(last10Low * 1.05).toFixed(2)
+    : +(last10Low + (last10High - last10Low) * 0.25).toFixed(2);
+  const entryHigh = isExtended
+    ? +(last10High * 0.92).toFixed(2)
+    : +Math.min(currentPrice, last10High).toFixed(2);
+  const stopLoss = +(last10Low * 0.97).toFixed(2);
+
+  const refEntry = entryHigh > stopLoss ? entryHigh : currentPrice;
+  const risk = Math.max(refEntry - stopLoss, 0.01);
+  const target1 = +Math.max(last20High, refEntry + risk * 1.5).toFixed(2);
+  const target2 = +Math.max(target1 * 1.1, refEntry + risk * 3).toFixed(2);
 
   return {
+    isExtended,
     entryLow: entryLow.toFixed(2),
     entryHigh: entryHigh.toFixed(2),
     stopLoss: stopLoss.toFixed(2),
     target1: target1.toFixed(2),
     target2: target2.toFixed(2),
-    riskReward: ((target1 - entryHigh) / (entryHigh - stopLoss)).toFixed(2),
+    riskReward: ((target1 - refEntry) / risk).toFixed(2),
   };
 }
-}
+
 // ===== التقييم (100 نقطة) =====
 function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history) {
   let baseScore = 0;
@@ -412,8 +427,7 @@ function calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, fil
       if (daysAgo < 30) hasRecent8K = true;
     }
   }
-  if (hasRecent8K) newsScore += 5;
-  newsScore += 5;
+  if (hasRecent8K) newsScore += 10;
   const lastSplit = yahooSummary?.defaultKeyStatistics?.lastSplitFactor;
   if (!lastSplit) newsScore += 5;
   baseScore += newsScore;
@@ -466,6 +480,20 @@ function setConnectedStatus() {
   if (statusEl) statusEl.innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل بـ SEC EDGAR و Yahoo و Finnhub و XOOMAR`;
 }
 
+function addTicker(ticker) {
+  const clean = (ticker || "").trim().toUpperCase();
+  const msgEl = document.getElementById("searchMessage");
+  if (!clean) return;
+  if (!watchList.includes(clean)) {
+    watchList.push(clean);
+    localStorage.setItem("watchList", JSON.stringify(watchList));
+    renderWatchList();
+  }
+  localStorage.setItem("lastTicker", clean);
+  if (msgEl) msgEl.textContent = `تمت إضافة ${clean} إلى قائمة المتابعة.`;
+  loadTickerData(clean);
+}
+
 function renderWatchList() {
   const listEl = document.getElementById("watchList");
   const countEl = document.getElementById("watchCount");
@@ -484,6 +512,7 @@ function renderWatchList() {
   }
   if (countEl) countEl.textContent = watchList.length;
 }
+
 function renderChart(history) {
   const container = document.getElementById("chartContainer");
   if (!container || !history || !history.closes) return;
@@ -546,7 +575,7 @@ function renderChart(history) {
   chartInstance.timeScale().fitContent();
 }
 
-function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile) {
+function renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history) {
   const analysisEl = document.getElementById("analysisResults");
   const filingsEl = document.getElementById("filingsResults");
 
@@ -566,6 +595,18 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
         ${quote.volume ? `<p><strong>حجم التداول:</strong> ${formatNumber(quote.volume)}</p>` : ""}
         ${quote.low && quote.high ? `<p><strong>نطاق اليوم:</strong> $${quote.low?.toFixed(2)} - $${quote.high?.toFixed(2)}</p>` : ""}
         ${quote.fiftyTwoLow && quote.fiftyTwoHigh ? `<p><strong>نطاق 52 أسبوع:</strong> $${quote.fiftyTwoLow?.toFixed(2)} - $${quote.fiftyTwoHigh?.toFixed(2)}</p>` : ""}
+      `;
+    }
+
+    const levels = calcTradeLevels(quote, history);
+    let levelsHtml = "";
+    if (levels) {
+      levelsHtml = `
+        <hr style="margin:10px 0; border-color:#1e293b;">
+        <p><strong>مناطق الارتكاز والصفقة:</strong> ${levels.isExtended ? '<span style="color:#f59e0b;">(موجة ممتدة — انتظر قاعدة)</span>' : '<span style="color:#22c55e;">(ضمن نطاق ارتكاز)</span>'}</p>
+        <p><strong>منطقة الدخول:</strong> $${levels.entryLow} - $${levels.entryHigh}</p>
+        <p><strong>وقف الخسارة:</strong> <span style="color:#ef4444;">$${levels.stopLoss}</span></p>
+        <p><strong>الأهداف:</strong> <span style="color:#22c55e;">$${levels.target1}</span> / <span style="color:#22c55e;">$${levels.target2}</span> (R:R = ${levels.riskReward})</p>
       `;
     }
 
@@ -633,6 +674,7 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
       <p><strong>CIK:</strong> ${cik}</p>
       ${quoteHtml}
       <p><strong>الإيرادات (أحدث قيمة):</strong> ${formatNumber(revenueRaw)}</p>
+      ${levelsHtml}
       ${indicatorsHtml}
       ${shortHtml}
       ${fundsHtml}
@@ -661,8 +703,8 @@ function renderResults(ticker, cik, financials, filings, quote, indicators, yaho
           let extra = "";
           if (["424B5", "S-1", "S-3"].includes(item.form)) extra = " <span style='color:#f59e0b;'>(عرض أسهم محتمل)</span>";
           return `<li dir="ltr" style="text-align:right; margin-bottom:4px;"><strong>${item.form}</strong> — ${item.date}${extra}</li>`;
-        }).join
-                filingsHtml = `
+        }).join("");
+        filingsHtml = `
           <p><strong>آخر 5 إفصاحات رئيسية:</strong></p>
           <ul dir="rtl" style="margin: 6px 20px 0 0; padding: 0; list-style-type: disc;">${rows}</ul>
         `;
@@ -720,6 +762,8 @@ async function loadTickerData(ticker) {
       fetchFinnhubProfile(ticker),
     ]);
 
+    localStorage.setItem("lastTicker", ticker);
+
     let indicators = null;
     if (history && history.closes) {
       const closes = history.closes.filter(v => v != null);
@@ -735,7 +779,7 @@ async function loadTickerData(ticker) {
     }
 
     const scoreData = calculateSqueezeScore(quote, indicators, yahooSummary, xoomarShort, filings, history);
-    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile);
+    renderResults(ticker, cik, financials, filings, quote, indicators, yahooSummary, xoomarShort, news, scoreData, fhProfile, history);
     renderChart(history);
     updateStats(quote, scoreData);
     setConnectedStatus();
@@ -757,7 +801,6 @@ async function scanAutoRadar() {
     .map(item => item.ticker)
     .filter(t => t && t.length >= 2 && t.length <= 5);
 
-  // نأخذ 20 سهماً من منتصف القائمة (أسهم صغيرة حقيقية)
   allTickers.sort();
   const mid = Math.floor(allTickers.length / 2);
   const sample = allTickers.slice(mid, mid + 20);
@@ -777,7 +820,7 @@ async function scanAutoRadar() {
         fetchHistory(ticker).catch(() => null),
       ]);
 
-      if (!quote) continue; // تخطي إذا فشل السعر
+      if (!quote) continue;
 
       let indicators = null;
       if (history && history.closes) {
@@ -800,7 +843,6 @@ async function scanAutoRadar() {
       if (quote.volume && quote.volume > 1000000) quickScore += 4;
       if (indicators?.rsi > 50 && indicators?.rsi < 70) quickScore += 3;
 
-      // شروط مخففة جداً
       if (acc.score >= 2 || quickScore >= 8) {
         const levels = calcTradeLevels(quote, history);
         results.push({
@@ -815,7 +857,6 @@ async function scanAutoRadar() {
       }
     } catch (e) {}
 
-    // انتظار ثانية واحدة بين كل سهم
     await new Promise(r => setTimeout(r, 1000));
   }
 
@@ -832,6 +873,7 @@ async function scanAutoRadar() {
         <div style="font-size:0.75rem; color:#94a3b8;">تجميع: ${r.accScore}/10</div>
         ${r.levels ? `
           <div style="font-size:0.8rem; margin-top:6px; color:#e2e8f0;">
+            ${r.levels.isExtended ? '<div style="color:#f59e0b; font-size:0.75rem;">⚠️ موجة ممتدة (انتظر قاعدة)</div>' : ''}
             <div>الدخول: $${r.levels.entryLow} - $${r.levels.entryHigh}</div>
             <div style="color:#ef4444;">وقف: $${r.levels.stopLoss}</div>
             <div style="color:#22c55e;">هدف1: $${r.levels.target1}</div>
@@ -847,6 +889,7 @@ async function scanAutoRadar() {
     });
   }
 }
+
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("searchForm");
   const input = document.getElementById("ticker");
@@ -854,7 +897,7 @@ document.addEventListener("DOMContentLoaded", () => {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const ticker = input.value.trim().toUpperCase();
-      await addTicker(ticker);
+      addTicker(ticker);
       input.value = "";
     });
   }
@@ -880,7 +923,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const refreshBtn = document.getElementById("refreshBtn");
   const scanBtn = document.getElementById("scanBtn");
-if (scanBtn) scanBtn.addEventListener("click", scanAutoRadar);
+  if (scanBtn) scanBtn.addEventListener("click", scanAutoRadar);
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       const lastTicker = localStorage.getItem("lastTicker");
