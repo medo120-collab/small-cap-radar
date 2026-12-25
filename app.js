@@ -16,6 +16,9 @@ const state = {
   cikMapLoadedAt: 0,
   autoScanItems: [],
   autoScanOffset: 0,
+  marketOffset: 0,
+  universeTotal: 0,
+  lastScanSource: "market",
   lastQuote: null,
   lastChart: null,
   lastSec: null,
@@ -199,7 +202,7 @@ async function selectTicker(symbol, options = {}) {
   state.tickerCache[ticker] = {
     ticker,
     price: quote?.price ?? chart?.lastPrice ?? 0,
-    changePct: quote?.changePct ?? null,
+    changePct: quote?.changePct ?? chart?.changePct ?? null,
     debtToAssets: quote?.debtToAssets ?? sec?.debtToAssets ?? null,
     blockEntry: Boolean(quote?.blockEntry),
     readinessScore: readiness.score,
@@ -371,7 +374,7 @@ function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
   if (!panel) return;
 
   const price = quote?.price ?? chart?.lastPrice ?? null;
-  const changePct = quote?.changePct ?? null;
+  const changePct = quote?.changePct ?? chart?.changePct ?? null;
   const atrPct = chart?.atrPct ?? quote?.atrPct ?? null;
   const rawAtrPct = chart?.rawAtrPct ?? atrPct;
   const vwap = chart?.vwap ?? null;
@@ -404,8 +407,8 @@ function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
 
   panel.innerHTML = `
     <div class="row" style="justify-content:space-between;">
-      <div><strong>الرمز:</strong> <code>${escapeHtml(ticker)}</code></div>
-      <div><strong>CIK:</strong> <code>${escapeHtml(sec?.cik || quote?.cik || "غير متوفر")}</code></div>
+      <div><strong>الرمز:</strong> <bdi dir="ltr"><code>${escapeHtml(ticker)}</code></bdi></div>
+      <div><strong>CIK:</strong> <bdi dir="ltr"><code>${escapeHtml(sec?.cik || quote?.cik || "غير متوفر")}</code></bdi></div>
       <div><strong>السعر:</strong> ${price != null ? `$${Number(price).toFixed(2)}` : "غير متوفر"} ${
         changePct != null ? `(${changePct >= 0 ? "+" : ""}${Number(changePct).toFixed(2)}%)` : ""
       }</div>
@@ -455,7 +458,7 @@ function renderFilingsPanel(ticker, sec) {
 
   container.innerHTML = filings
     .map((f) => {
-      const label = `${escapeHtml(f.form)} — ${escapeHtml(f.date || "—")}`;
+      const label = `<bdi dir="ltr">${escapeHtml(f.form)}</bdi> — <bdi dir="ltr">${escapeHtml(f.date || "—")}</bdi>`;
       return f.url
         ? `<li><a href="${escapeHtml(f.url)}" target="_blank" rel="noopener">${label}</a></li>`
         : `<li>${label}</li>`;
@@ -466,7 +469,7 @@ function renderFilingsPanel(ticker, sec) {
 function updateSummaryCards({ matchedCount, quote, chart, sec, readiness }) {
   setText("statMatchedCount", matchedCount ?? state.watchlist.length);
   setText("statCandidateScore", readiness ? `${readiness.score}/100` : "—");
-  const chg = quote?.changePct;
+  const chg = quote?.changePct ?? chart?.changePct;
   setText("statIntradayOpp", chg != null ? `${chg >= 0 ? "+" : ""}${Number(chg).toFixed(2)}%` : "—");
   const lastPrice = quote?.price ?? chart?.lastPrice;
   setText("statLastUpdate", lastPrice != null ? `$${Number(lastPrice).toFixed(2)}` : "—");
@@ -476,25 +479,22 @@ function updateSummaryCards({ matchedCount, quote, chart, sec, readiness }) {
 async function runAutoScan({ resetOffset = false } = {}) {
   if (state.isScanning) return;
   state.isScanning = true;
-  if (resetOffset) state.autoScanOffset = 0;
+  state.lastScanSource = "market";
+  state.autoScanOffset = 0;
+  if (resetOffset) state.marketOffset = 0;
 
   const statusEl = document.getElementById("autoScanStatus");
-  if (statusEl) statusEl.textContent = "جاري جلب قائمة الرادار الآلي...";
+  if (statusEl) statusEl.textContent = "جاري مسح شريحة جديدة من السوق...";
 
   try {
-    const res = await fetch(`${PROXY_BASE}/radar-feed?force=1`);
+    const url = `${PROXY_BASE}/radar-feed?scope=market&offset=${state.marketOffset}&force=1`;
+    const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const feedItems = Array.isArray(data?.items) ? data.items : [];
 
-    const map = new Map();
-    for (const it of feedItems) map.set(String(it.ticker).toUpperCase(), it);
-    for (const sym of state.watchlist) {
-      if (!map.has(sym)) {
-        map.set(sym, state.tickerCache[sym] || { ticker: sym, price: 0, squeezeScore: 0 });
-      }
-    }
-    state.autoScanItems = Array.from(map.values());
+    state.autoScanItems = Array.isArray(data?.items) ? data.items : [];
+    state.marketOffset = Number(data?.nextOffset ?? state.marketOffset + 120);
+    state.universeTotal = Number(data?.universeTotal ?? 0);
     renderAutoScanResults();
   } catch (err) {
     if (statusEl) statusEl.textContent = `تعذر تشغيل الرادار الآلي: ${err.message}`;
@@ -506,6 +506,7 @@ async function runAutoScan({ resetOffset = false } = {}) {
 async function rankWatchlistCandidates() {
   if (!state.watchlist.length || state.isScanning) return;
   state.isScanning = true;
+  state.lastScanSource = "watchlist";
   state.autoScanOffset = 0;
 
   const statusEl = document.getElementById("autoScanStatus");
@@ -542,9 +543,13 @@ async function rankWatchlistCandidates() {
 }
 
 function showNextAutoScanBatch() {
+  if (state.lastScanSource === "market") {
+    runAutoScan({ resetOffset: false });
+    return;
+  }
   const batchSize = Number(document.getElementById("batchSizeSelect")?.value || 10);
   if (!state.autoScanItems.length) {
-    runAutoScan({ resetOffset: true });
+    rankWatchlistCandidates();
     return;
   }
   state.autoScanOffset += batchSize;
@@ -581,7 +586,9 @@ function renderAutoScanResults() {
   const best = batch[0]?.squeezeScore ?? 0;
 
   if (statusEl) {
-    statusEl.textContent = `فُحص ${state.autoScanItems.length} (≤${priceCap}$)، المطابق: ${filtered.length}، الأفضل: ${best}`;
+    const scopeLabel = state.lastScanSource === "market" ? "السوق" : "قائمتي";
+    const totalNote = state.universeTotal ? ` من ${state.universeTotal}` : "";
+    statusEl.textContent = `${scopeLabel}: فُحص ${state.autoScanItems.length} (≤${priceCap}$)، المطابق: ${filtered.length}، الأفضل: ${best}${totalNote}`;
   }
   if (!listEl) return;
 
