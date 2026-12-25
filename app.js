@@ -205,6 +205,8 @@ async function selectTicker(symbol, options = {}) {
     changePct: quote?.changePct ?? chart?.changePct ?? null,
     debtToAssets: quote?.debtToAssets ?? sec?.debtToAssets ?? null,
     blockEntry: Boolean(quote?.blockEntry),
+    setupType: quote?.setupType || readiness.setupType,
+    plan: quote?.plan || chart?.plan || null,
     readinessScore: readiness.score,
     readinessLabel: readiness.label,
   };
@@ -323,7 +325,12 @@ function latestUsdValue(concept) {
 
 function computeFullReadiness(quote, chart, sec) {
   if (quote?.blockEntry) {
-    return { score: 0, label: "محظور دخول ⛔", reasons: ["ملفات تخفيف/تقسيم حادة"] };
+    return {
+      score: 0,
+      setupType: "محظور دخول ⛔",
+      label: "محظور دخول ⛔",
+      reasons: ["ملفات تخفيف/تقسيم حادة"],
+    };
   }
 
   const price = Number(quote?.price ?? chart?.lastPrice ?? 0);
@@ -332,6 +339,7 @@ function computeFullReadiness(quote, chart, sec) {
   const rvol = Number(quote?.rvol ?? NaN);
   const squeezeScore = Number(quote?.squeezeScore ?? NaN);
   const debt = Number(quote?.debtToAssets ?? sec?.debtToAssets ?? NaN);
+  const debtOk = Number.isFinite(debt) ? debt <= 0.33 : true;
 
   let score = 0;
   const reasons = [];
@@ -363,10 +371,19 @@ function computeFullReadiness(quote, chart, sec) {
   }
 
   const clamped = Math.max(0, Math.min(100, score));
-  const label =
-    clamped >= 70 ? "مرشح قوي 🔥" : clamped >= 45 ? "مرشح ارتكاز ⚡" : "مراقبة / غير جاهز";
+  let setupType = quote?.setupType || "متابعة";
+  if (!quote?.setupType) {
+    if (Number.isFinite(avwapDist) && Math.abs(avwapDist) <= 3.0 && clamped >= 65 && debtOk) {
+      setupType = "ارتكازي قوي";
+    } else if ((rvol >= 1.8 || clamped >= 60) && price > 0) {
+      setupType = "مضاربي";
+    }
+  }
 
-  return { score: clamped, label, reasons };
+  const label =
+    clamped >= 70 ? `${setupType} 🔥` : clamped >= 45 ? `${setupType} ⚡` : "مراقبة / غير جاهز";
+
+  return { score: clamped, setupType, label, reasons };
 }
 
 function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
@@ -387,7 +404,7 @@ function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
   const debtRatio = quote?.debtToAssets ?? sec?.debtToAssets ?? null;
 
   const sharia = evaluateShariaDisplay(quote, sec, debtRatio);
-  const plan = chart?.plan || (price ? buildFallbackPlan(price, atrPct ?? 3.5) : null);
+  const plan = quote?.plan || chart?.plan || (price ? buildFallbackPlan(price, atrPct ?? 3.5) : null);
 
   const blockBanner = quote?.blockEntry
     ? `<div class="alert-box danger">⛔ <b>تحذير تخفيف/تقسيم حاد:</b> (${escapeHtml((quote.filingFlags || []).join(", ") || "SEC")}) — الدخول مجمّد.</div>`
@@ -402,8 +419,8 @@ function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
   const planHtml = !plan
     ? `<div class="muted">بيانات تاريخية غير كافية لحساب مناطق الارتكاز.</div>`
     : quote?.blockEntry
-      ? `<div>🔒 <b>منطقة الدخول:</b> مجمّدة مؤقتاً | <b>الوقف المرجعي:</b> $${plan.stopLoss.toFixed(2)} | <b>الهدف:</b> $${plan.target.toFixed(2)}</div>`
-      : `<div>🎯 <b>الدخول:</b> $${plan.entryLow.toFixed(2)} – $${plan.entryHigh.toFixed(2)} | 🛑 <b>الوقف:</b> $${plan.stopLoss.toFixed(2)} | 🏁 <b>الهدف:</b> $${plan.target.toFixed(2)}</div>`;
+      ? `<div>🔒 <b>منطقة الدخول:</b> مجمّدة مؤقتاً | <b>خروج/وقف مرجعي:</b> $${plan.stopLoss.toFixed(2)} | <b>الهدف:</b> $${plan.target.toFixed(2)}</div>`
+      : `<div>🎯 <b>الدخول:</b> $${plan.entryLow.toFixed(2)} – $${plan.entryHigh.toFixed(2)} | 🛑 <b>خروج/وقف:</b> $${plan.stopLoss.toFixed(2)} | 🏁 <b>الهدف:</b> $${plan.target.toFixed(2)}</div>`;
 
   panel.innerHTML = `
     <div class="row" style="justify-content:space-between;">
@@ -419,7 +436,8 @@ function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
     ${atrWarning}
 
     <div class="plan-box">
-      <strong>مناطق الدخول والوقف والأهداف (نفس الرادار):</strong>
+      <strong>التصنيف وخطة الدخول والخروج والهدف:</strong>
+      <div>📌 <b>النوع:</b> ${escapeHtml(readiness.setupType)}</div>
       ${planHtml}
     </div>
 
@@ -526,6 +544,8 @@ async function rankWatchlistCandidates() {
         ticker: sym,
         price: q?.price ?? c?.lastPrice ?? 0,
         squeezeScore: r.score,
+        setupType: q?.setupType || r.setupType,
+        plan: q?.plan || c?.plan || null,
         blockEntry: Boolean(q?.blockEntry),
         debtToAssets: q?.debtToAssets ?? null,
         readinessLabel: r.label,
@@ -533,7 +553,7 @@ async function rankWatchlistCandidates() {
       state.tickerCache[sym] = item;
       results.push(item);
     } catch {
-      results.push({ ticker: sym, price: 0, squeezeScore: 0, blockEntry: false });
+      results.push({ ticker: sym, price: 0, squeezeScore: 0, setupType: "متابعة", blockEntry: false });
     }
   }
 
@@ -599,12 +619,20 @@ function renderAutoScanResults() {
 
   listEl.innerHTML = batch
     .map((it) => {
-      const badge = it.blockEntry ? "⛔ محظور" : `🔥 ${it.squeezeScore ?? "—"}/100`;
+      const tag = it.blockEntry
+        ? "⛔ محظور"
+        : `${escapeHtml(it.setupType || "متابعة")} • ${it.squeezeScore ?? "—"}/100`;
       const pText = Number(it.price || 0) > 0 ? `$${Number(it.price).toFixed(2)}` : "—";
+      const planHint = it.plan
+        ? `دخول $${Number(it.plan.entryLow).toFixed(2)} | وقف $${Number(it.plan.stopLoss).toFixed(2)} | هدف $${Number(it.plan.target).toFixed(2)}`
+        : "";
       return `
         <button type="button" class="scan-row" data-ticker="${escapeHtml(it.ticker)}">
-          <span><strong>${escapeHtml(it.ticker)}</strong> ${pText}</span>
-          <span>${badge}</span>
+          <div>
+            <div><strong>${escapeHtml(it.ticker)}</strong> ${pText}</div>
+            ${planHint ? `<div class="muted">${escapeHtml(planHint)}</div>` : ""}
+          </div>
+          <span>${tag}</span>
         </button>
       `;
     })
