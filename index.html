@@ -52,12 +52,12 @@
     .status-pill[data-status="ok"] { color: #86efac; border-color: #166534; }
     .status-pill[data-status="error"] { color: #fca5a5; border-color: #991b1b; }
 
-    .hero-grid { display: grid; grid-template-columns: 350px 1fr; gap: 16px; margin-bottom: 16px; }
+    .hero-grid { display: grid; grid-template-columns: 360px 1fr; gap: 16px; margin-bottom: 16px; }
     @media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; } }
 
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
     .card h2, .card h3 { margin: 0 0 10px; font-size: 17px; }
-    .muted { color: var(--muted); font-size: 13px; }
+    .muted { color: var(--muted); font-size: 12px; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
     input, select, button {
@@ -80,7 +80,7 @@
     .chip { padding: 5px 11px; border-radius: 999px; font-size: 12px; background: var(--panel-2); border: 1px solid var(--border); }
     .chip.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; }
 
-    .scan-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 310px; overflow: auto; }
+    .scan-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 330px; overflow: auto; }
     .scan-row { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: right; }
 
     .bottom-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; margin-top: 16px; }
@@ -113,7 +113,7 @@
         <div class="logo">SC</div>
         <div>
           <strong>Small Cap Radar</strong>
-          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + مسح السوق</div>
+          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + ارتكازي قوي / مضاربي</div>
         </div>
       </div>
       <div class="row">
@@ -179,7 +179,7 @@
 
       <main class="card">
         <h2>اكتشف السهم قبل بداية الزخم</h2>
-        <p class="muted">قراءة شاملة من البروكسي، الشارت، SEC EDGAR، وحارس التخفيف مع ترشيح فوري.</p>
+        <p class="muted">قراءة شاملة من البروكسي، الشارت، SEC EDGAR، وحارس التخفيف مع تصنيف ارتكازي قوي / مضاربي.</p>
 
         <form id="watchlistForm" class="row" style="margin-bottom:12px;">
           <label for="tickerInput" class="muted">رمز السهم الأمريكي</label>
@@ -241,6 +241,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
