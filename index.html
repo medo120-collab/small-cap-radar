@@ -31,213 +31,78 @@
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
 
-    .container {
-      max-width: 1280px;
-      margin: 0 auto;
-      padding: 20px 16px 48px;
-    }
+    .container { max-width: 1280px; margin: 0 auto; padding: 20px 16px 48px; }
 
     .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 18px;
-      padding: 14px 18px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 18px; padding: 14px 18px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
+    .brand { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 42px;
-      height: 42px;
-      border-radius: 10px;
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      background: linear-gradient(135deg, #0284c7, #22c55e);
-      color: #06101d;
+      width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center;
+      font-weight: 800; background: linear-gradient(135deg, #0284c7, #22c55e); color: #06101d;
     }
 
     .status-pill {
-      font-size: 13px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      color: var(--muted);
+      font-size: 13px; padding: 6px 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
     }
     .status-pill[data-status="ok"] { color: #86efac; border-color: #166534; }
     .status-pill[data-status="error"] { color: #fca5a5; border-color: #991b1b; }
 
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 340px 1fr;
-      gap: 16px;
-      margin-bottom: 16px;
-    }
+    .hero-grid { display: grid; grid-template-columns: 350px 1fr; gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; } }
 
-    @media (max-width: 960px) {
-      .hero-grid { grid-template-columns: 1fr; }
-    }
-
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px;
-    }
-
-    .card h2, .card h3 {
-      margin: 0 0 10px;
-      font-size: 17px;
-    }
-
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .card h2, .card h3 { margin: 0 0 10px; font-size: 17px; }
     .muted { color: var(--muted); font-size: 13px; }
-
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
     input, select, button {
-      font-family: inherit;
-      font-size: 13px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      color: var(--text);
-      padding: 8px 10px;
+      font-family: inherit; font-size: 13px; border-radius: 9px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 8px 10px;
     }
-
     input { flex: 1; min-width: 140px; }
-
-    button {
-      cursor: pointer;
-      font-weight: 600;
-      transition: opacity 0.15s ease, border-color 0.15s ease;
-    }
+    button { cursor: pointer; font-weight: 600; transition: border-color 0.15s ease; }
     button:hover { border-color: var(--accent); }
-    button.primary {
-      background: linear-gradient(135deg, #0284c7, #0ea5e9);
-      border-color: transparent;
-      color: #04101d;
-    }
+    button.primary { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: transparent; color: #04101d; }
 
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(150px, 1fr));
-      gap: 12px;
-      margin-bottom: 16px;
-    }
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 780px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
 
-    @media (max-width: 780px) {
-      .stats-grid { grid-template-columns: repeat(2, 1fr); }
-    }
-
-    .stat {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-    }
+    .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
     .stat-label { color: var(--muted); font-size: 12px; }
     .stat-val { font-size: 24px; font-weight: 800; margin-top: 4px; }
 
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .chip {
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 12px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-    }
-    .chip.active {
-      background: #0c4a6e;
-      border-color: var(--accent);
-      color: #e0f2fe;
-    }
+    .chip { padding: 5px 11px; border-radius: 999px; font-size: 12px; background: var(--panel-2); border: 1px solid var(--border); }
+    .chip.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; }
 
-    .scan-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin-top: 10px;
-      max-height: 280px;
-      overflow: auto;
-    }
-    .scan-row {
-      width: 100%;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      text-align: right;
-    }
+    .scan-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 310px; overflow: auto; }
+    .scan-row { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: right; }
 
-    .bottom-grid {
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 16px;
-      margin-top: 16px;
-    }
-
-    @media (max-width: 960px) {
-      .bottom-grid { grid-template-columns: 1fr; }
-    }
+    .bottom-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; margin-top: 16px; }
+    @media (max-width: 960px) { .bottom-grid { grid-template-columns: 1fr; } }
 
     canvas {
-      width: 100%;
-      height: auto;
-      display: block;
-      background: #060b14;
-      border: 1px solid var(--border);
-      border-radius: 10px;
+      width: 100%; height: auto; display: block;
+      background: #060b14; border: 1px solid var(--border); border-radius: 10px;
     }
 
-    .legend {
-      display: flex;
-      gap: 14px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 8px;
-    }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
 
-    .alert-box {
-      padding: 10px 12px;
-      border-radius: 10px;
-      margin: 10px 0;
-      font-size: 13px;
-    }
+    .alert-box { padding: 10px 12px; border-radius: 10px; margin: 10px 0; font-size: 13px; }
     .alert-box.danger { background: rgba(239, 68, 68, 0.14); border: 1px solid #991b1b; color: #fecaca; }
     .alert-box.warn { background: rgba(245, 158, 11, 0.14); border: 1px solid #92400e; color: #fde68a; }
 
     .plan-box, .score-box {
-      margin-top: 10px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      font-size: 13px;
+      margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border); font-size: 13px;
     }
 
-    .breakdown-list {
-      margin: 8px 0 0;
-      padding-right: 18px;
-      font-size: 13px;
-    }
-
-    .filings-list {
-      margin: 8px 0 0;
-      padding-right: 18px;
-      font-size: 13px;
-    }
-
+    .breakdown-list, .filings-list { margin: 8px 0 0; padding-right: 18px; font-size: 13px; }
     .panel-links { margin-top: 10px; font-size: 13px; }
   </style>
 </head>
@@ -248,7 +113,7 @@
         <div class="logo">SC</div>
         <div>
           <strong>Small Cap Radar</strong>
-          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت + فلاتر</div>
+          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + ترشيح</div>
         </div>
       </div>
       <div class="row">
@@ -282,10 +147,11 @@
 
     <div class="hero-grid">
       <aside class="card">
-        <h3>الرادار الآلي</h3>
+        <h3>الرادار الآلي والترشيح</h3>
         <div class="row" style="margin-bottom:8px;">
           <button id="autoScanBtn" type="button" class="primary">فحص</button>
           <button id="autoScanNextBtn" type="button">التالي</button>
+          <button id="rankWatchlistBtn" type="button">ترشيح القائمة</button>
         </div>
         <div class="row" style="margin-bottom:8px;">
           <select id="priceCapSelect" title="سقف السعر">
@@ -303,17 +169,17 @@
             <option value="clean">نقي مبدئياً (ديون ≤ 33%)</option>
           </select>
           <select id="scanModeSelect" title="ترتيب الفحص">
-            <option value="squeeze" selected>الأعلى Squeeze</option>
+            <option value="squeeze" selected>الأعلى ترشيحاً</option>
             <option value="random">عشوائي</option>
           </select>
         </div>
-        <div id="autoScanStatus" class="muted">اضغط «فحص» لجلب قائمة الرادار الآلي.</div>
+        <div id="autoScanStatus" class="muted">اضغط «فحص» أو «ترشيح القائمة».</div>
         <div id="autoScanResults" class="scan-list"></div>
       </aside>
 
       <main class="card">
         <h2>اكتشف السهم قبل بداية الزخم</h2>
-        <p class="muted">فلترة، متابعة، وتحليل في لوحة عربية واحدة مع ربط SEC EDGAR وبيانات السوق العامة.</p>
+        <p class="muted">قراءة شاملة من البروكسي، الشارت، SEC EDGAR، وحارس التخفيف مع ترشيح فوري.</p>
 
         <form id="watchlistForm" class="row" style="margin-bottom:12px;">
           <label for="tickerInput" class="muted">رمز السهم الأمريكي</label>
@@ -346,17 +212,19 @@
             <select id="chartIntervalSelect">
               <option value="5m">5m</option>
               <option value="15m" selected>15m</option>
-              <option value="1h">1h</option>
+              <option value="1h">1h (ساعة)</option>
+              <option value="4h">4h (4 ساعات)</option>
               <option value="1d">1d</option>
             </select>
           </div>
         </div>
-        <canvas id="priceChart" width="760" height="280"></canvas>
+        <canvas id="priceChart" width="760" height="300"></canvas>
         <div class="legend">
           <span>🟢/🔴 شموع OHLCV</span>
           <span>🔵 VWAP / AVWAP</span>
           <span>🟡 EMA 20</span>
           <span>🟣 EMA 50</span>
+          <span>⚪ السعر الحالي</span>
         </div>
 
         <div id="tickerAnalysisPanel" style="margin-top:14px;"></div>
@@ -373,6 +241,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
