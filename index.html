@@ -113,7 +113,7 @@
         <div class="logo">SC</div>
         <div>
           <strong>Small Cap Radar</strong>
-          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + ترشيح</div>
+          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + مسح السوق</div>
         </div>
       </div>
       <div class="row">
@@ -149,9 +149,9 @@
       <aside class="card">
         <h3>الرادار الآلي والترشيح</h3>
         <div class="row" style="margin-bottom:8px;">
-          <button id="autoScanBtn" type="button" class="primary">فحص</button>
+          <button id="autoScanBtn" type="button" class="primary">فحص السوق</button>
           <button id="autoScanNextBtn" type="button">التالي</button>
-          <button id="rankWatchlistBtn" type="button">ترشيح القائمة</button>
+          <button id="rankWatchlistBtn" type="button">ترشيح قائمتي</button>
         </div>
         <div class="row" style="margin-bottom:8px;">
           <select id="priceCapSelect" title="سقف السعر">
@@ -173,7 +173,7 @@
             <option value="random">عشوائي</option>
           </select>
         </div>
-        <div id="autoScanStatus" class="muted">اضغط «فحص» أو «ترشيح القائمة».</div>
+        <div id="autoScanStatus" class="muted">اضغط «فحص السوق» لمسح شريحة جديدة أو «ترشيح قائمتي».</div>
         <div id="autoScanResults" class="scan-list"></div>
       </aside>
 
@@ -241,6 +241,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
