@@ -4,20 +4,9 @@ const STORAGE_KEY = "small_cap_radar_watchlist_v1";
 const DEFAULT_WATCHLIST = ["AHMA", "CPHI", "VRXA", "SPRC", "DCOY", "LSF", "BIOA", "CXAI"];
 
 const RESTRICTED_KEYWORDS = [
-  "bank",
-  "banking",
-  "insurance",
-  "casino",
-  "gambling",
-  "alcohol",
-  "brewery",
-  "distiller",
-  "tobacco",
-  "adult",
-  "defense",
-  "weapons",
-  "mortgage",
-  "reit",
+  "bank", "banking", "insurance", "casino", "gambling", "alcohol",
+  "brewery", "distiller", "tobacco", "adult", "defense", "weapons",
+  "mortgage", "reit",
 ];
 
 const state = {
@@ -31,6 +20,7 @@ const state = {
   lastChart: null,
   lastSec: null,
   isScanning: false,
+  tickerCache: {},
 };
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -55,62 +45,55 @@ function bindEvents() {
   const refreshBtn = document.getElementById("refreshWatchlistBtn");
   const scanBtn = document.getElementById("autoScanBtn");
   const nextBtn = document.getElementById("autoScanNextBtn");
+  const rankBtn = document.getElementById("rankWatchlistBtn");
   const searchInput = document.getElementById("searchTickerInput");
 
-  if (addForm) {
-    addForm.addEventListener("submit", (e) => {
+  addForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    handleAddTicker();
+  });
+  addBtn?.addEventListener("click", handleAddTicker);
+  addInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
       e.preventDefault();
       handleAddTicker();
-    });
-  }
-  if (addBtn) addBtn.addEventListener("click", handleAddTicker);
-  if (addInput) {
-    addInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        handleAddTicker();
-      }
-    });
-  }
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      state.watchlist = [];
-      saveWatchlist();
-      renderWatchlist();
-      updateSummaryCards({ matchedCount: 0 });
-    });
-  }
-  if (refreshBtn) {
-    refreshBtn.addEventListener("click", () => {
-      if (state.selectedTicker) selectTicker(state.selectedTicker, { force: true });
-    });
-  }
-  if (scanBtn) scanBtn.addEventListener("click", () => runAutoScan({ resetOffset: true }));
-  if (nextBtn) nextBtn.addEventListener("click", () => showNextAutoScanBatch());
+    }
+  });
 
-  if (searchInput) {
-    searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        const val = searchInput.value.trim().toUpperCase();
-        if (val) selectTicker(val);
-      }
-    });
-  }
+  clearBtn?.addEventListener("click", () => {
+    state.watchlist = [];
+    saveWatchlist();
+    renderWatchlist();
+    updateSummaryCards({ matchedCount: 0 });
+  });
+
+  refreshBtn?.addEventListener("click", () => {
+    if (state.selectedTicker) selectTicker(state.selectedTicker, { force: true });
+  });
+
+  scanBtn?.addEventListener("click", () => runAutoScan({ resetOffset: true }));
+  nextBtn?.addEventListener("click", () => showNextAutoScanBatch());
+  rankBtn?.addEventListener("click", () => rankWatchlistCandidates());
+
+  searchInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const val = searchInput.value.trim().toUpperCase();
+      if (val) selectTicker(val);
+    }
+  });
 
   for (const id of ["priceCapSelect", "batchSizeSelect", "shariaFilterSelect", "scanModeSelect"]) {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener("change", () => renderAutoScanResults());
+    document.getElementById(id)?.addEventListener("change", () => {
+      state.autoScanOffset = 0;
+      renderAutoScanResults();
+    });
   }
 
-  const rangeSelect = document.getElementById("chartRangeSelect");
-  const intervalSelect = document.getElementById("chartIntervalSelect");
-  if (rangeSelect || intervalSelect) {
-    const reloadChart = () => {
-      if (state.selectedTicker) loadAndRenderChart(state.selectedTicker);
-    };
-    rangeSelect?.addEventListener("change", reloadChart);
-    intervalSelect?.addEventListener("change", reloadChart);
-  }
+  const reloadChart = () => {
+    if (state.selectedTicker) loadAndRenderChart(state.selectedTicker);
+  };
+  document.getElementById("chartRangeSelect")?.addEventListener("change", reloadChart);
+  document.getElementById("chartIntervalSelect")?.addEventListener("change", reloadChart);
 }
 
 function loadWatchlist() {
@@ -121,18 +104,14 @@ function loadWatchlist() {
     if (Array.isArray(parsed) && parsed.length > 0) {
       return parsed.map((t) => String(t).toUpperCase()).slice(0, 50);
     }
-  } catch {
-    // Fallback
-  }
+  } catch {}
   return [...DEFAULT_WATCHLIST];
 }
 
 function saveWatchlist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.watchlist));
-  } catch {
-    // Ignore quota errors
-  }
+  } catch {}
 }
 
 function handleAddTicker() {
@@ -191,9 +170,7 @@ async function prefetchCikMap() {
     }
     state.cikMap = map;
     state.cikMapLoadedAt = now;
-  } catch {
-    // Keep existing map if offline/rate-limited
-  }
+  } catch {}
   return state.cikMap;
 }
 
@@ -202,7 +179,7 @@ async function selectTicker(symbol, options = {}) {
   if (!ticker) return;
   state.selectedTicker = ticker;
   renderWatchlist();
-  setStatusBanner("loading", `جاري تحميل بيانات ${ticker} والشارت وإفصاحات SEC...`);
+  setStatusBanner("loading", `جاري قراءة ${ticker} من كل الإضافات...`);
 
   const [quoteSettled, chartSettled, secSettled] = await Promise.allSettled([
     fetchQuote(ticker, options.force),
@@ -218,13 +195,25 @@ async function selectTicker(symbol, options = {}) {
   state.lastChart = chart;
   state.lastSec = sec;
 
-  renderTickerAnalysis(ticker, quote, chart, sec);
+  const readiness = computeFullReadiness(quote, chart, sec);
+  state.tickerCache[ticker] = {
+    ticker,
+    price: quote?.price ?? chart?.lastPrice ?? 0,
+    changePct: quote?.changePct ?? null,
+    debtToAssets: quote?.debtToAssets ?? sec?.debtToAssets ?? null,
+    blockEntry: Boolean(quote?.blockEntry),
+    readinessScore: readiness.score,
+    readinessLabel: readiness.label,
+  };
+
+  renderTickerAnalysis(ticker, quote, chart, sec, readiness);
   renderFilingsPanel(ticker, sec);
   updateSummaryCards({
     matchedCount: state.watchlist.length,
     quote,
     chart,
     sec,
+    readiness,
   });
 
   if (quote || chart || sec) {
@@ -255,12 +244,7 @@ async function loadAndRenderChart(symbol) {
     return null;
   }
 
-  drawPriceChart(
-    "priceChart",
-    data.candles,
-    data.ema20Series || [],
-    data.ema50Series || []
-  );
+  drawPriceChart("priceChart", data.candles, data.ema20Series || [], data.ema50Series || []);
   return data;
 }
 
@@ -303,9 +287,7 @@ async function fetchSecSubmissionsAndFacts(symbol) {
         if (filings.length >= 8) break;
       }
     }
-  } catch {
-    // Ignore submissions error
-  }
+  } catch {}
 
   try {
     const factsRes = await fetch(
@@ -323,9 +305,7 @@ async function fetchSecSubmissionsAndFacts(symbol) {
         debtToAssets = Number((liabilities / assets).toFixed(3));
       }
     }
-  } catch {
-    // Ignore XBRL error
-  }
+  } catch {}
 
   return { cik, filings, revenue, debtToAssets };
 }
@@ -338,16 +318,65 @@ function latestUsdValue(concept) {
   return Number.isFinite(val) ? val : null;
 }
 
-function renderTickerAnalysis(ticker, quote, chart, sec) {
+function computeFullReadiness(quote, chart, sec) {
+  if (quote?.blockEntry) {
+    return { score: 0, label: "محظور دخول ⛔", reasons: ["ملفات تخفيف/تقسيم حادة"] };
+  }
+
+  const price = Number(quote?.price ?? chart?.lastPrice ?? 0);
+  const atrPct = Number(chart?.atrPct ?? quote?.atrPct ?? NaN);
+  const avwapDist = Number(chart?.avwapDistPct ?? quote?.avwapDistPct ?? NaN);
+  const rvol = Number(quote?.rvol ?? NaN);
+  const squeezeScore = Number(quote?.squeezeScore ?? NaN);
+  const debt = Number(quote?.debtToAssets ?? sec?.debtToAssets ?? NaN);
+
+  let score = 0;
+  const reasons = [];
+
+  if (price > 0) {
+    score += 15;
+    if (price >= 0.2 && price <= 10) score += 10;
+  }
+  if (Number.isFinite(avwapDist)) {
+    const abs = Math.abs(avwapDist);
+    if (abs <= 2.5) { score += 25; reasons.push("قريب جداً من AVWAP"); }
+    else if (abs <= 6) { score += 15; reasons.push("ضمن نطاق AVWAP"); }
+  }
+  if (Number.isFinite(atrPct)) {
+    if (atrPct >= 2 && atrPct <= 25) { score += 15; reasons.push("تذبذب مناسب"); }
+    if (chart?.atrAnomaly) reasons.push("تنبيه قفزة ATR خام");
+  }
+  if (Number.isFinite(rvol) && rvol >= 1.2) {
+    score += 15;
+    reasons.push(`RVOL ${rvol}x`);
+  }
+  if (Number.isFinite(squeezeScore) && squeezeScore >= 45) {
+    score += 10;
+    reasons.push(`Squeeze ${squeezeScore}`);
+  }
+  if (Number.isFinite(debt) && debt <= 0.33) {
+    score += 5;
+    reasons.push("ديون منخفضة");
+  }
+
+  const clamped = Math.max(0, Math.min(100, score));
+  const label =
+    clamped >= 70 ? "مرشح قوي 🔥" : clamped >= 45 ? "مرشح ارتكاز ⚡" : "مراقبة / غير جاهز";
+
+  return { score: clamped, label, reasons };
+}
+
+function renderTickerAnalysis(ticker, quote, chart, sec, readiness) {
   const panel = document.getElementById("tickerAnalysisPanel");
   if (!panel) return;
 
   const price = quote?.price ?? chart?.lastPrice ?? null;
   const changePct = quote?.changePct ?? null;
-  const atrPct = quote?.atrPct ?? chart?.atrPct ?? null;
+  const atrPct = chart?.atrPct ?? quote?.atrPct ?? null;
+  const rawAtrPct = chart?.rawAtrPct ?? atrPct;
   const vwap = chart?.vwap ?? null;
   const avwap = chart?.avwap ?? null;
-  const avwapDist = quote?.avwapDistPct ?? chart?.avwapDistPct ?? null;
+  const avwapDist = chart?.avwapDistPct ?? quote?.avwapDistPct ?? null;
   const ema20 = chart?.ema20 ?? null;
   const ema50 = chart?.ema50 ?? null;
   const rvol = quote?.rvol ?? null;
@@ -357,20 +386,15 @@ function renderTickerAnalysis(ticker, quote, chart, sec) {
   const sharia = evaluateShariaDisplay(quote, sec, debtRatio);
   const plan = chart?.plan || (price ? buildFallbackPlan(price, atrPct ?? 3.5) : null);
 
-  const readiness = computeReadinessScore({
-    price,
-    atrPct,
-    avwapDist,
-    rvol,
-    squeezeScore,
-    blockEntry: Boolean(quote?.blockEntry),
-  });
-
   const blockBanner = quote?.blockEntry
-    ? `<div class="alert-box danger">⛔ <b>تحذير تخفيف/تقسيم حاد:</b> تم رصد ملفات (${escapeHtml((quote.filingFlags || []).join(", ") || "SEC")}) — الدخول مجمّد.</div>`
+    ? `<div class="alert-box danger">⛔ <b>تحذير تخفيف/تقسيم حاد:</b> (${escapeHtml((quote.filingFlags || []).join(", ") || "SEC")}) — الدخول مجمّد.</div>`
     : Array.isArray(quote?.filingFlags) && quote.filingFlags.length
       ? `<div class="alert-box warn">⚠️ <b>تنبيهات ملفات:</b> ${escapeHtml(quote.filingFlags.join(" | "))}</div>`
       : "";
+
+  const atrWarning = chart?.atrAnomaly
+    ? `<div class="alert-box warn">⚠️ تم رصد قفزة شاذة في ATR الخام (${Number(rawAtrPct).toFixed(1)}%) — تم حصر خطة الوقف عند ${Number(atrPct).toFixed(1)}%.</div>`
+    : "";
 
   const planHtml = !plan
     ? `<div class="muted">بيانات تاريخية غير كافية لحساب مناطق الارتكاز.</div>`
@@ -379,16 +403,17 @@ function renderTickerAnalysis(ticker, quote, chart, sec) {
       : `<div>🎯 <b>الدخول:</b> $${plan.entryLow.toFixed(2)} – $${plan.entryHigh.toFixed(2)} | 🛑 <b>الوقف:</b> $${plan.stopLoss.toFixed(2)} | 🏁 <b>الهدف:</b> $${plan.target.toFixed(2)}</div>`;
 
   panel.innerHTML = `
-    <div class="analysis-header">
+    <div class="row" style="justify-content:space-between;">
       <div><strong>الرمز:</strong> <code>${escapeHtml(ticker)}</code></div>
       <div><strong>CIK:</strong> <code>${escapeHtml(sec?.cik || quote?.cik || "غير متوفر")}</code></div>
       <div><strong>السعر:</strong> ${price != null ? `$${Number(price).toFixed(2)}` : "غير متوفر"} ${
         changePct != null ? `(${changePct >= 0 ? "+" : ""}${Number(changePct).toFixed(2)}%)` : ""
       }</div>
-      <div><strong>الإيرادات (أحدث قيمة):</strong> ${formatCompactUsd(sec?.revenue)}</div>
+      <div><strong>الإيرادات:</strong> ${formatCompactUsd(sec?.revenue)}</div>
     </div>
 
     ${blockBanner}
+    ${atrWarning}
 
     <div class="plan-box">
       <strong>مناطق الدخول والوقف والأهداف (نفس الرادار):</strong>
@@ -396,8 +421,8 @@ function renderTickerAnalysis(ticker, quote, chart, sec) {
     </div>
 
     <div class="score-box">
-      <div><strong>تقييم الجاهزية:</strong> <span class="score-val">${readiness.score}/100</span></div>
-      <div><strong>التصنيف:</strong> ${escapeHtml(readiness.label)}</div>
+      <div><strong>تقييم الجاهزية والترشيح:</strong> <span>${readiness.score}/100</span> — <strong>${escapeHtml(readiness.label)}</strong></div>
+      <div class="muted">الأسباب: ${escapeHtml(readiness.reasons.join(" • ") || "بانتظار اكتمال السيولة")}</div>
       <div><strong>الفحص الشرعي الأولي:</strong> ${escapeHtml(sharia.label)}</div>
     </div>
 
@@ -438,18 +463,13 @@ function renderFilingsPanel(ticker, sec) {
     .join("");
 }
 
-function updateSummaryCards({ matchedCount, quote, chart, sec }) {
+function updateSummaryCards({ matchedCount, quote, chart, sec, readiness }) {
   setText("statMatchedCount", matchedCount ?? state.watchlist.length);
-
-  const score = quote?.squeezeScore ?? null;
-  setText("statCandidateScore", score != null ? `${score}/100` : "—");
-
+  setText("statCandidateScore", readiness ? `${readiness.score}/100` : "—");
   const chg = quote?.changePct;
   setText("statIntradayOpp", chg != null ? `${chg >= 0 ? "+" : ""}${Number(chg).toFixed(2)}%` : "—");
-
   const lastPrice = quote?.price ?? chart?.lastPrice;
   setText("statLastUpdate", lastPrice != null ? `$${Number(lastPrice).toFixed(2)}` : "—");
-
   if (sec?.cik) setText("statCikNote", `CIK ${sec.cik}`);
 }
 
@@ -465,13 +485,60 @@ async function runAutoScan({ resetOffset = false } = {}) {
     const res = await fetch(`${PROXY_BASE}/radar-feed?force=1`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    state.autoScanItems = Array.isArray(data?.items) ? data.items : [];
+    const feedItems = Array.isArray(data?.items) ? data.items : [];
+
+    const map = new Map();
+    for (const it of feedItems) map.set(String(it.ticker).toUpperCase(), it);
+    for (const sym of state.watchlist) {
+      if (!map.has(sym)) {
+        map.set(sym, state.tickerCache[sym] || { ticker: sym, price: 0, squeezeScore: 0 });
+      }
+    }
+    state.autoScanItems = Array.from(map.values());
     renderAutoScanResults();
   } catch (err) {
     if (statusEl) statusEl.textContent = `تعذر تشغيل الرادار الآلي: ${err.message}`;
   } finally {
     state.isScanning = false;
   }
+}
+
+async function rankWatchlistCandidates() {
+  if (!state.watchlist.length || state.isScanning) return;
+  state.isScanning = true;
+  state.autoScanOffset = 0;
+
+  const statusEl = document.getElementById("autoScanStatus");
+  if (statusEl) statusEl.textContent = `جاري ترشيح ${state.watchlist.length} سهم من قائمتك...`;
+
+  const results = [];
+  for (const sym of state.watchlist.slice(0, 25)) {
+    try {
+      const [qRes, cRes] = await Promise.allSettled([
+        fetchQuote(sym),
+        fetch(`${PROXY_BASE}/chart?symbol=${encodeURIComponent(sym)}&range=5d&interval=1h`).then((r) => r.json()),
+      ]);
+      const q = qRes.status === "fulfilled" ? qRes.value : null;
+      const c = cRes.status === "fulfilled" && cRes.value?.ok ? cRes.value : null;
+      const r = computeFullReadiness(q, c, null);
+      const item = {
+        ticker: sym,
+        price: q?.price ?? c?.lastPrice ?? 0,
+        squeezeScore: r.score,
+        blockEntry: Boolean(q?.blockEntry),
+        debtToAssets: q?.debtToAssets ?? null,
+        readinessLabel: r.label,
+      };
+      state.tickerCache[sym] = item;
+      results.push(item);
+    } catch {
+      results.push({ ticker: sym, price: 0, squeezeScore: 0, blockEntry: false });
+    }
+  }
+
+  state.autoScanItems = results.sort((a, b) => (b.squeezeScore ?? 0) - (a.squeezeScore ?? 0));
+  state.isScanning = false;
+  renderAutoScanResults();
 }
 
 function showNextAutoScanBatch() {
@@ -496,7 +563,7 @@ function renderAutoScanResults() {
 
   let filtered = state.autoScanItems.filter((it) => {
     const p = Number(it.price ?? 0);
-    if (Number.isFinite(priceCap) && p > priceCap) return false;
+    if (p > 0 && Number.isFinite(priceCap) && p > priceCap) return false;
     if (shariaFilter === "clean") {
       const debt = Number(it.debtToAssets ?? 99);
       if (!(debt <= 0.33)) return false;
@@ -526,9 +593,10 @@ function renderAutoScanResults() {
   listEl.innerHTML = batch
     .map((it) => {
       const badge = it.blockEntry ? "⛔ محظور" : `🔥 ${it.squeezeScore ?? "—"}/100`;
+      const pText = Number(it.price || 0) > 0 ? `$${Number(it.price).toFixed(2)}` : "—";
       return `
         <button type="button" class="scan-row" data-ticker="${escapeHtml(it.ticker)}">
-          <span><strong>${escapeHtml(it.ticker)}</strong> $${Number(it.price || 0).toFixed(2)}</span>
+          <span><strong>${escapeHtml(it.ticker)}</strong> ${pText}</span>
           <span>${badge}</span>
         </button>
       `;
@@ -542,37 +610,93 @@ function renderAutoScanResults() {
 
 function drawPriceChart(canvasId, candles, ema20, ema50) {
   const canvas = document.getElementById(canvasId);
-  if (!canvas || !candles.length) return;
+  if (!canvas || !Array.isArray(candles) || !candles.length) return;
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
   const h = canvas.height;
+  const rightAxisW = 70;
+  const topPad = 16;
+  const bottomPad = 24;
+  const plotW = Math.max(120, w - rightAxisW);
+  const plotH = Math.max(80, h - topPad - bottomPad);
+
   ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#060b14";
+  ctx.fillRect(0, 0, w, h);
 
   const prices = candles.flatMap((c) => [c.h, c.l, c.vwap]).filter(Number.isFinite);
+  if (!prices.length) return;
   const minP = Math.min(...prices);
   const maxP = Math.max(...prices);
   const span = Math.max(0.01, maxP - minP);
-  const stepX = w / candles.length;
-  const toY = (val) => h - 18 - ((val - minP) / span) * (h - 32);
+  const toY = (val) => topPad + (1 - (val - minP) / span) * plotH;
+
+  ctx.font = "11px monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const ticks = 5;
+  for (let t = 0; t <= ticks; t++) {
+    const ratio = t / ticks;
+    const priceVal = minP + span * ratio;
+    const y = toY(priceVal);
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(plotW, y);
+    ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(`$${priceVal.toFixed(2)}`, plotW + 6, y);
+  }
+
+  const stepX = plotW / candles.length;
+  const bodyW = Math.max(2, Math.min(10, stepX * 0.62));
 
   candles.forEach((c, i) => {
     const x = i * stepX + stepX * 0.5;
     const up = c.c >= c.o;
-    ctx.strokeStyle = up ? "#22c55e" : "#ef4444";
+    const color = up ? "#22c55e" : "#ef4444";
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, toY(c.h));
     ctx.lineTo(x, toY(c.l));
     ctx.stroke();
 
-    ctx.fillStyle = up ? "#22c55e" : "#ef4444";
-    const yTop = toY(Math.max(c.o, c.c));
-    const barH = Math.max(2, Math.abs(toY(c.o) - toY(c.c)));
-    ctx.fillRect(x - stepX * 0.3, yTop, Math.max(2, stepX * 0.6), barH);
+    const yOpen = toY(c.o);
+    const yClose = toY(c.c);
+    const yTop = Math.min(yOpen, yClose);
+    const barH = Math.max(2, Math.abs(yClose - yOpen));
+    ctx.fillStyle = color;
+    ctx.fillRect(x - bodyW * 0.5, yTop, bodyW, barH);
   });
 
   drawLine(ctx, candles.map((c) => c.vwap), stepX, toY, "#38bdf8");
   drawLine(ctx, ema20, stepX, toY, "#f59e0b");
   drawLine(ctx, ema50, stepX, toY, "#a855f7");
+
+  const lastClose = candles[candles.length - 1].c;
+  if (Number.isFinite(lastClose)) {
+    const yLast = toY(lastClose);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, yLast);
+    ctx.lineTo(plotW, yLast);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = "#0ea5e9";
+    ctx.fillRect(plotW + 2, yLast - 10, rightAxisW - 4, 20);
+    ctx.fillStyle = "#04101d";
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(`$${lastClose.toFixed(2)}`, plotW + 6, yLast);
+  }
 }
 
 function drawEmptyChart(message) {
@@ -611,19 +735,6 @@ function evaluateShariaDisplay(quote, sec, debtRatio) {
     };
   }
   return { label: "نقص بيانات (تحقق يدوياً عبر @sharia_stock_bot)" };
-}
-
-function computeReadinessScore({ price, atrPct, avwapDist, rvol, squeezeScore, blockEntry }) {
-  if (blockEntry) return { score: 0, label: "محظور دخول ⛔" };
-  let score = 0;
-  if (typeof squeezeScore === "number") score += Math.round(squeezeScore * 0.6);
-  if (typeof atrPct === "number" && atrPct >= 1.5) score += 15;
-  if (typeof avwapDist === "number" && Math.abs(avwapDist) <= 5) score += 15;
-  if (typeof rvol === "number" && rvol >= 1.2) score += 10;
-  if (typeof price === "number" && price > 0) score = Math.max(score, 5);
-  const clamped = Math.max(0, Math.min(100, score));
-  const label = clamped >= 70 ? "جاهز للمراقبة 🔥" : clamped >= 45 ? "متوسط ⚡" : "غير جاهز";
-  return { score: clamped, label };
 }
 
 function buildFallbackPlan(price, atrPct) {
