@@ -1,4 +1,10 @@
-const WORKER_BASE_URL = window.RADAR_WORKER_URL || "https://small-cap-radar-proxy.workers.dev";
+function resolveWorkerBaseUrl() {
+  const fromQuery = new URLSearchParams(window.location.search).get("worker");
+  const raw = fromQuery || window.RADAR_WORKER_URL || "https://small-cap-radar-proxy.workers.dev";
+  return String(raw).trim().replace(/\/+$/, "");
+}
+
+const WORKER_BASE_URL = resolveWorkerBaseUrl();
 
 const state = {
   items: [],
@@ -10,6 +16,8 @@ const state = {
   isLoading: false,
   watchlist: JSON.parse(localStorage.getItem("radar_watchlist") || '["UAMY","BRSP","BATL"]'),
 };
+
+let lastRenderedItem = null;
 
 function setStatus(message, type = "info") {
   const bar = document.getElementById("status-bar");
@@ -57,6 +65,24 @@ function normalizeRadarPagination(payload) {
     hasMore,
     nextCursor,
   };
+}
+
+function renderConnectionError(err) {
+  const container = document.getElementById("details-card");
+  if (!container) return;
+  const isDefaultPlaceholder = WORKER_BASE_URL.includes("small-cap-radar-proxy.workers.dev");
+  container.innerHTML = `
+    <div class="error-box">
+      <strong>تعذر الاتصال بـ Cloudflare Worker</strong>
+      <div>الرابط الحالي: <code>${WORKER_BASE_URL}</code></div>
+      <div>السبب: ${err?.message || "Failed to fetch"}</div>
+      ${
+        isDefaultPlaceholder
+          ? `<div>الرابط الحالي افتراضي وغير منشور (NXDOMAIN). افتح <strong>Workers & Pages</strong> في Cloudflare وانسخ رابط الـ Worker الحقيقي ثم ضعه في <code>window.RADAR_WORKER_URL</code> داخل <code>index.html</code>.</div>`
+          : `<div>تحقق من أن الـ Worker منشور وأن <code>CORS_HEADERS</code> مفعلة.</div>`
+      }
+    </div>
+  `;
 }
 
 function renderPivotPlanBlock(item) {
@@ -193,7 +219,8 @@ async function fetchRadarFeed({ append = false, force = false } = {}) {
     );
   } catch (err) {
     console.error("[RADAR_FEED_ERROR]", err);
-    setStatus(`تعذر جلب بيانات الرادار: ${err?.message || "خطأ بالشبكة"}`, "error");
+    setStatus(`تعذر جلب بيانات الرادار: ${err?.message || "Failed to fetch"}`, "error");
+    renderConnectionError(err);
   } finally {
     state.isLoading = false;
     if (refreshBtn) refreshBtn.disabled = false;
@@ -220,6 +247,7 @@ async function selectSymbol(symbol) {
   } catch (err) {
     console.error("[QUOTE_ERROR]", err);
     setStatus(`تعذر فحص ${cleanSymbol}: ${err?.message || "خطأ"}`, "error");
+    renderConnectionError(err);
   }
 }
 
@@ -235,16 +263,10 @@ function toggleWatchlist(symbol) {
     setStatus(`تمت إضافة ${clean} إلى قائمة المراقبة`, "ok");
   }
   saveWatchlist();
-  renderDetailsCardByCurrent();
+  if (lastRenderedItem) renderDetailsCard(lastRenderedItem);
   if (state.scope === "watchlist") {
     fetchRadarFeed({ append: false, force: false });
   }
-}
-
-let lastRenderedItem = null;
-
-function renderDetailsCardByCurrent() {
-  if (lastRenderedItem) renderDetailsCard(lastRenderedItem);
 }
 
 function renderRadarList() {
