@@ -1,246 +1,70 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Small Cap Radar — مرصد الأسهم الأمريكية الصغيرة</title>
-  <style>
-    :root {
-      --bg: #070d19;
-      --panel: #0e1729;
-      --panel-2: #132038;
-      --border: #223454;
-      --text: #e6eefc;
-      --muted: #93a6c7;
-      --accent: #38bdf8;
-      --accent-2: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
-      background: radial-gradient(circle at top right, #10203d 0%, var(--bg) 55%);
-      color: var(--text);
-      line-height: 1.6;
-    }
-
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-
-    .container { max-width: 1280px; margin: 0 auto; padding: 20px 16px 48px; }
-
-    .topbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; margin-bottom: 18px; padding: 14px 18px;
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-    }
-
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .logo {
-      width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center;
-      font-weight: 800; background: linear-gradient(135deg, #0284c7, #22c55e); color: #06101d;
-    }
-
-    .status-pill {
-      font-size: 13px; padding: 6px 12px; border-radius: 999px;
-      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
-    }
-    .status-pill[data-status="ok"] { color: #86efac; border-color: #166534; }
-    .status-pill[data-status="error"] { color: #fca5a5; border-color: #991b1b; }
-
-    .hero-grid { display: grid; grid-template-columns: 360px 1fr; gap: 16px; margin-bottom: 16px; }
-    @media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; } }
-
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
-    .card h2, .card h3 { margin: 0 0 10px; font-size: 17px; }
-    .muted { color: var(--muted); font-size: 12px; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-
-    input, select, button {
-      font-family: inherit; font-size: 13px; border-radius: 9px;
-      border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 8px 10px;
-    }
-    input { flex: 1; min-width: 140px; }
-    button { cursor: pointer; font-weight: 600; transition: border-color 0.15s ease; }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: transparent; color: #04101d; }
-
-    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    @media (max-width: 780px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
-
-    .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
-    .stat-label { color: var(--muted); font-size: 12px; }
-    .stat-val { font-size: 24px; font-weight: 800; margin-top: 4px; }
-
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .chip { padding: 5px 11px; border-radius: 999px; font-size: 12px; background: var(--panel-2); border: 1px solid var(--border); }
-    .chip.active { background: #0c4a6e; border-color: var(--accent); color: #e0f2fe; }
-
-    .scan-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 330px; overflow: auto; }
-    .scan-row { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: right; }
-
-    .bottom-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; margin-top: 16px; }
-    @media (max-width: 960px) { .bottom-grid { grid-template-columns: 1fr; } }
-
-    canvas {
-      width: 100%; height: auto; display: block;
-      background: #060b14; border: 1px solid var(--border); border-radius: 10px;
-    }
-
-    .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
-
-    .alert-box { padding: 10px 12px; border-radius: 10px; margin: 10px 0; font-size: 13px; }
-    .alert-box.danger { background: rgba(239, 68, 68, 0.14); border: 1px solid #991b1b; color: #fecaca; }
-    .alert-box.warn { background: rgba(245, 158, 11, 0.14); border: 1px solid #92400e; color: #fde68a; }
-
-    .plan-box, .score-box {
-      margin-top: 10px; padding: 10px 12px; border-radius: 10px;
-      background: var(--panel-2); border: 1px solid var(--border); font-size: 13px;
-    }
-
-    .breakdown-list, .filings-list { margin: 8px 0 0; padding-right: 18px; font-size: 13px; }
-    .panel-links { margin-top: 10px; font-size: 13px; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header class="topbar">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Small Cap Radar — رادار الارتكاز والسكويز</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="top-bar">
       <div class="brand">
-        <div class="logo">SC</div>
-        <div>
-          <strong>Small Cap Radar</strong>
-          <div class="muted">مرصد الأسهم الأمريكية الصغيرة — SEC EDGAR + شارت 1h/4h + ارتكازي قوي / مضاربي</div>
-        </div>
+        <h1>Small Cap Radar</h1>
+        <span class="subtitle">رادار الارتكاز والسكويز — 3 أهداف وثبات الأدوات</span>
       </div>
-      <div class="row">
-        <div id="connectionStatus" class="status-pill" data-status="loading">جاهز — بانتظار الاتصال</div>
-        <a class="chip" href="https://t.me/sharia_stock_bot" target="_blank" rel="noopener">@sharia_stock_bot</a>
+
+      <div class="actions">
+        <form id="symbol-search-form" class="search-form" autocomplete="off">
+          <input
+            id="symbol-search-input"
+            type="text"
+            placeholder="بحث برمز السهم (مثال: UAMY)"
+            aria-label="بحث برمز السهم"
+            maxlength="10"
+          />
+          <button id="symbol-search-btn" type="submit">فحص</button>
+        </form>
+
+        <div class="scope-switch" role="group" aria-label="نطاق المسح">
+          <button type="button" class="scope-btn active" data-scope="market">السوق</button>
+          <button type="button" class="scope-btn" data-scope="watchlist">المراقبة</button>
+          <button type="button" class="scope-btn" data-scope="all">الكل</button>
+        </div>
+
+        <button id="refresh-btn" type="button">تحديث فوري</button>
+        <button id="load-more-btn" type="button" disabled>تحميل المزيد</button>
       </div>
     </header>
 
-    <section class="stats-grid">
-      <div class="stat">
-        <div class="stat-label">الأسهم المطابقة</div>
-        <div id="statMatchedCount" class="stat-val">0</div>
-        <div class="muted">قائمة المتابعة الحالية</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">مرشحو الارتكاز</div>
-        <div id="statCandidateScore" class="stat-val">—</div>
-        <div class="muted">درجة جاهزية آخر سهم</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">فرص المضاربة اللحظية</div>
-        <div id="statIntradayOpp" class="stat-val">—</div>
-        <div class="muted">تغير الجلسة لآخر سهم</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">آخر تحديث للسوق</div>
-        <div id="statLastUpdate" class="stat-val">—</div>
-        <div id="statCikNote" class="muted">سعر آخر سهم مفحوص</div>
-      </div>
-    </section>
+    <div id="status-bar" class="status-bar" aria-live="polite">
+      جاهز للاتصال بالرادار...
+    </div>
 
-    <div class="hero-grid">
-      <aside class="card">
-        <h3>الرادار الآلي والترشيح</h3>
-        <div class="row" style="margin-bottom:8px;">
-          <button id="autoScanBtn" type="button" class="primary">فحص السوق</button>
-          <button id="autoScanNextBtn" type="button">التالي</button>
-          <button id="rankWatchlistBtn" type="button">ترشيح قائمتي</button>
+    <main class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <h2>الأسهم المرصودة</h2>
+          <span id="radar-count" class="count-pill">0</span>
         </div>
-        <div class="row" style="margin-bottom:8px;">
-          <select id="priceCapSelect" title="سقف السعر">
-            <option value="5">حد ≤ 5$</option>
-            <option value="10" selected>حد ≤ 10$</option>
-            <option value="20">حد ≤ 20$</option>
-          </select>
-          <select id="batchSizeSelect" title="حجم الدفعة">
-            <option value="6">دفعة 6</option>
-            <option value="10" selected>دفعة 10</option>
-            <option value="20">دفعة 20</option>
-          </select>
-          <select id="shariaFilterSelect" title="الفلتر الشرعي المبدئي">
-            <option value="all" selected>الشرعية: الكل</option>
-            <option value="clean">نقي مبدئياً (ديون ≤ 33%)</option>
-          </select>
-          <select id="scanModeSelect" title="ترتيب الفحص">
-            <option value="squeeze" selected>الأعلى ترشيحاً</option>
-            <option value="random">عشوائي</option>
-          </select>
-        </div>
-        <div id="autoScanStatus" class="muted">اضغط «فحص السوق» لمسح شريحة جديدة أو «ترشيح قائمتي».</div>
-        <div id="autoScanResults" class="scan-list"></div>
+        <div id="radar-list" class="radar-list" aria-live="polite"></div>
       </aside>
 
-      <main class="card">
-        <h2>اكتشف السهم قبل بداية الزخم</h2>
-        <p class="muted">قراءة شاملة من البروكسي، الشارت، SEC EDGAR، وحارس التخفيف مع تصنيف ارتكازي قوي / مضاربي.</p>
-
-        <form id="watchlistForm" class="row" style="margin-bottom:12px;">
-          <label for="tickerInput" class="muted">رمز السهم الأمريكي</label>
-          <input id="tickerInput" type="text" placeholder="مثال: MOBX أو CXAI" autocomplete="off" />
-          <button id="addTickerBtn" type="submit" class="primary">إضافة للمتابعة</button>
-        </form>
-
-        <div class="row" style="margin-bottom:8px;">
-          <input id="searchTickerInput" type="text" placeholder="بحث سريع عن رمز وعرض تحليله..." />
-          <button id="refreshWatchlistBtn" type="button">تحديث</button>
-          <button id="clearWatchlistBtn" type="button">مسح القائمة</button>
+      <section class="content">
+        <div id="details-card" class="details-card">
+          اختر سهماً من القائمة أو أدخل رمزاً للبحث لعرض خطة الارتكاز والأهداف الثلاثة.
         </div>
-
-        <div class="muted">قائمة المتابعة (<span id="watchlistCount">0</span>):</div>
-        <div id="watchlistChips" class="chips"></div>
-      </main>
-    </div>
-
-    <div class="bottom-grid">
-      <section class="card">
-        <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-          <h3 style="margin:0;">الشارت والمؤشرات الفنية</h3>
-          <div class="row">
-            <select id="chartRangeSelect">
-              <option value="1d">1D</option>
-              <option value="5d" selected>5D</option>
-              <option value="1mo">1M</option>
-              <option value="3mo">3M</option>
-            </select>
-            <select id="chartIntervalSelect">
-              <option value="5m">5m</option>
-              <option value="15m" selected>15m</option>
-              <option value="1h">1h (ساعة)</option>
-              <option value="4h">4h (4 ساعات)</option>
-              <option value="1d">1d</option>
-            </select>
-          </div>
-        </div>
-        <canvas id="priceChart" width="760" height="300"></canvas>
-        <div class="legend">
-          <span>🟢/🔴 شموع OHLCV</span>
-          <span>🔵 VWAP / AVWAP</span>
-          <span>🟡 EMA 20</span>
-          <span>🟣 EMA 50</span>
-          <span>⚪ السعر الحالي</span>
-        </div>
-
-        <div id="tickerAnalysisPanel" style="margin-top:14px;"></div>
       </section>
+    </main>
 
-      <section class="card">
-        <h3>الإفصاحات والأخبار (SEC EDGAR)</h3>
-        <div class="alert-box warn">
-          البيانات من مصادر عامة وقد تتأخر. لا تعتمد على هذه الواجهة كحكم شرعي نهائي — استخدم <a href="https://t.me/sharia_stock_bot" target="_blank" rel="noopener">@sharia_stock_bot</a>.
-        </div>
-        <h4>آخر إفصاحات رئيسية:</h4>
-        <ul id="filingsList" class="filings-list"></ul>
-      </section>
-    </div>
-  </div>
+    <footer class="disclaimer">
+      تنبيه: البيانات لأغراض التحليل الفني والمعلوماتي فقط، والتحقق الشرعي النهائي إلزامي عبر
+      <strong>@sharia_stock_bot</strong>.
+    </footer>
 
-  <script src="app.js?v=12"></script>
-</body>
+    <script>
+      // استبدل هذا الرابط برابط Cloudflare Worker الفعلي الخاص بك
+      window.RADAR_WORKER_URL = "https://small-cap-radar-proxy.workers.dev";
+    </script>
+    <script src="./app.js" defer></script>
+  </body>
 </html>
