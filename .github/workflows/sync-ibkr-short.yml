@@ -1,1 +1,39 @@
+name: Sync IBKR Short Data
 
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/30 * * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  sync-short:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check IBKR source endpoint
+        env:
+          IBKR_SHORT_URL: ${{ secrets.IBKR_SHORT_URL }}
+        run: |
+          if [ -z "$IBKR_SHORT_URL" ]; then
+            echo "IBKR_SHORT_URL secret is not set; skipping remote fetch."
+            exit 0
+          fi
+          curl -fsSL "$IBKR_SHORT_URL" -o /tmp/ibkr_short.json
+          ls -lh /tmp/ibkr_short.json
+
+      - name: Commit changes if any
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "chore: sync IBKR short data"
+            git push
+          else
+            echo "No changes to commit."
+          fi
