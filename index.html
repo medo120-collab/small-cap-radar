@@ -11,7 +11,7 @@
     <header class="top-bar">
       <div class="brand">
         <h1>Small Cap Radar</h1>
-        <span class="subtitle">رادار الارتكاز والسكويز — 3 أهداف وثبات الأدوات</span>
+        <span class="subtitle">رادار الارتكاز والسكويز — شارت، 3 أهداف، وثبات الأدوات</span>
       </div>
 
       <div class="actions">
@@ -37,6 +37,22 @@
       </div>
     </header>
 
+    <div class="quality-bar" aria-label="فلاتر دقة البيانات والمخاطر">
+      <label class="filter-chip">
+        <input id="filter-complete" type="checkbox" />
+        <span>مكتمل البيانات فقط</span>
+      </label>
+      <label class="filter-chip">
+        <input id="filter-safe-debt" type="checkbox" />
+        <span>الديون ≤ 33%</span>
+      </label>
+      <label class="filter-chip">
+        <input id="filter-confirmed-tools" type="checkbox" />
+        <span>ثبات ≥ 3/4 أدوات</span>
+      </label>
+      <span id="snapshot-meta" class="snapshot-meta">في انتظار اللقطة...</span>
+    </div>
+
     <div id="status-bar" class="status-bar" aria-live="polite">
       جاهز للاتصال بالرادار...
     </div>
@@ -52,7 +68,7 @@
 
       <section class="content">
         <div id="details-card" class="details-card">
-          اختر سهماً من القائمة أو أدخل رمزاً للبحث لعرض خطة الارتكاز والأهداف الثلاثة.
+          اختر سهماً من القائمة أو أدخل رمزاً للبحث لعرض الشارت وخطة الارتكاز والأهداف الثلاثة.
         </div>
       </section>
     </main>
