@@ -1,19 +1,38 @@
 function resolveWorkerBaseUrl() {
   const fromQuery = new URLSearchParams(window.location.search).get("worker");
-  const raw = fromQuery || window.RADAR_WORKER_URL || "https://small-cap-radar-proxy.eem23770.workers.dev";
+  const raw =
+    fromQuery ||
+    window.RADAR_WORKER_URL ||
+    "https://small-cap-radar-proxy.eem23770.workers.dev";
   return String(raw).trim().replace(/\/+$/, "");
 }
 
 function safeReadWatchlist() {
   try {
-    const parsed = JSON.parse(localStorage.getItem("radar_watchlist") || '["UAMY","BRSP","BATL"]');
-    return Array.isArray(parsed) ? parsed.map((s) => String(s).toUpperCase()) : ["UAMY", "BRSP", "BATL"];
+    const parsed = JSON.parse(
+      localStorage.getItem("radar_watchlist") || '["UAMY","BRSP","BATL"]'
+    );
+    if (!Array.isArray(parsed)) return ["UAMY", "BRSP", "BATL"];
+    const clean = parsed
+      .map((s) => String(s || "").trim().toUpperCase())
+      .filter((s) => /^[A-Z0-9.\-]{1,10}$/.test(s));
+    return clean.length ? Array.from(new Set(clean)) : ["UAMY", "BRSP", "BATL"];
   } catch {
     return ["UAMY", "BRSP", "BATL"];
   }
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 const WORKER_BASE_URL = resolveWorkerBaseUrl();
+const DEBT_SAFETY_LIMIT = 0.33;
 
 const state = {
   items: [],
@@ -23,6 +42,7 @@ const state = {
   scope: "market",
   selectedSymbol: null,
   isLoading: false,
+  snapshotTs: null,
   watchlist: safeReadWatchlist(),
   filters: {
     completeOnly: false,
@@ -32,6 +52,9 @@ const state = {
 };
 
 let lastRenderedItem = null;
+let feedAbortController = null;
+let quoteAbortController = null;
+let chartHoverIndex = null;
 
 function setStatus(message, type = "info") {
   const bar = document.getElementById("status-bar");
@@ -52,23 +75,35 @@ function numOrNull(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-function formatPctOrDash(val) {
+function formatPrice(val, fallback = "—") {
   const n = numOrNull(val);
-  return n === null ? "—" : `${n}%`;
+  if (n === null) return fallback;
+  return n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+}
+
+function formatPctOrDash(val, decimals = 2) {
+  const n = numOrNull(val);
+  if (n === null) return "—";
+  const rounded = Number(n.toFixed(decimals));
+  return `${rounded}%`;
 }
 
 function formatCompactNum(val) {
   const n = numOrNull(val);
   if (n === null) return "—";
-  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return String(n);
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(Number(n.toFixed(2)));
 }
 
 function getDebtRatio(item) {
   const direct = numOrNull(
-    item?.debtToAssets ?? item?.debt_to_assets ?? item?.leverageRatio ?? item?.liabilitiesToAssets
+    item?.debtToAssets ??
+      item?.debt_to_assets ??
+      item?.leverageRatio ??
+      item?.liabilitiesToAssets
   );
   if (direct !== null) return direct > 1.5 ? direct / 100 : direct;
   const pct = numOrNull(item?.debtToAssetsPct ?? item?.debt_to_assets_pct);
@@ -81,13 +116,25 @@ function getConfirmedCount(item) {
   return [t.aboveVwap, t.aboveEma20, t.aboveEma50, t.strongRvol].filter(Boolean).length;
 }
 
-function isDataComplete(item) {
-  const hasPrice = numOrNull(item?.price) !== null && Number(item.price) > 0;
-  const hasRvol = numOrNull(item?.rvol) !== null;
-  const hasAvwap = numOrNull(item?.avwapDistPct ?? item?.avwap) !== null;
-  const hasDebt = getDebtRatio(item) !== null;
+function getCompletenessMeta(item) {
+  const checks = [
+    numOrNull(item?.price) !== null && Number(item.price) > 0,
+    numOrNull(item?.rvol) !== null,
+    numOrNull(item?.avwapDistPct ?? item?.avwap) !== null,
+    numOrNull(item?.atrPct ?? item?.atr) !== null,
+    getDebtRatio(item) !== null,
+    numOrNull(item?.freeFloat ?? item?.floatShares ?? item?.float) !== null,
+    numOrNull(item?.marketCap ?? item?.mcap) !== null,
+  ];
+  const passed = checks.filter(Boolean).length;
+  const pct = Math.round((passed / checks.length) * 100);
   const missingFlag = String(item?.pivotGrade || item?.setupType || "").includes("ناقص بيانات");
-  return hasPrice && hasRvol && (hasAvwap || hasDebt) && !missingFlag;
+  const isComplete = passed >= 4 && !missingFlag;
+  return { passed, total: checks.length, pct, isComplete };
+}
+
+function isDataComplete(item) {
+  return getCompletenessMeta(item).isComplete;
 }
 
 function getFilteredItems() {
@@ -95,7 +142,7 @@ function getFilteredItems() {
     if (state.filters.completeOnly && !isDataComplete(item)) return false;
     if (state.filters.safeDebtOnly) {
       const debt = getDebtRatio(item);
-      if (debt === null || debt > 0.33) return false;
+      if (debt === null || debt > DEBT_SAFETY_LIMIT) return false;
     }
     if (state.filters.confirmedToolsOnly && getConfirmedCount(item) < 3) return false;
     return true;
@@ -106,7 +153,16 @@ function getTargetsList(item) {
   if (Array.isArray(item?.targets) && item.targets.length > 0) return item.targets;
   if (Array.isArray(item?.plan?.targets) && item.plan.targets.length > 0) return item.plan.targets;
   if (item?.plan?.target) {
-    return [{ level: 1, label: "T1", price: item.plan.target, upsidePct: null, rr: null, scaleOutPct: 100 }];
+    return [
+      {
+        level: 1,
+        label: "T1",
+        price: item.plan.target,
+        upsidePct: null,
+        rr: null,
+        scaleOutPct: 100,
+      },
+    ];
   }
   return [];
 }
@@ -120,8 +176,10 @@ function getPivotBadgeClass(grade = "") {
 
 function normalizeRadarPagination(payload) {
   const pag = payload?.pagination || {};
-  const nextCursor = pag.nextCursor !== undefined ? pag.nextCursor : payload?.nextOffset ?? null;
-  const hasMore = typeof pag.hasMore === "boolean" ? pag.hasMore : nextCursor !== null;
+  const nextCursor =
+    pag.nextCursor !== undefined ? pag.nextCursor : payload?.nextOffset ?? null;
+  const hasMore =
+    typeof pag.hasMore === "boolean" ? pag.hasMore : nextCursor !== null;
   return {
     cursor: pag.cursor ?? payload?.offset ?? 0,
     limit: pag.limit ?? payload?.count ?? 20,
@@ -136,8 +194,8 @@ function renderConnectionError(err) {
   container.innerHTML = `
     <div class="error-box">
       <strong>تعذر الاتصال بـ Cloudflare Worker</strong>
-      <div>الرابط الحالي: <code>${WORKER_BASE_URL}</code></div>
-      <div>السبب: ${err?.message || "Failed to fetch"}</div>
+      <div>الرابط الحالي: <code>${escapeHtml(WORKER_BASE_URL)}</code></div>
+      <div>السبب: ${escapeHtml(err?.message || "Failed to fetch")}</div>
       <div>تحقق من أن الـ Worker منشور وأن <code>CORS_HEADERS</code> مفعلة.</div>
     </div>
   `;
@@ -147,25 +205,45 @@ function buildChartSeries(item) {
   if (Array.isArray(item?.candles) && item.candles.length >= 5) {
     return item.candles.slice(-40).map((c, i) => ({
       label: c.t || `#${i + 1}`,
-      close: Number(c.c ?? c.close ?? item.price ?? 1),
-      vol: Number(c.v ?? c.volume ?? 1),
+      close: Math.max(0.01, Number(c.c ?? c.close ?? item.price ?? 1)),
+      vol: Math.max(1, Number(c.v ?? c.volume ?? 1)),
+      isSynthetic: false,
     }));
   }
   const base = Math.max(0.05, Number(item?.price || 1));
   const avwapDist = (numOrNull(item?.avwapDistPct) ?? 0) / 100;
-  const vwapPrice = base / (1 + avwapDist);
+  const vwapPrice = base / Math.max(0.2, 1 + avwapDist);
   const rvol = Math.max(0.5, Number(item?.rvol || 1.2));
   const points = 24;
   const out = [];
   for (let i = 0; i < points; i++) {
     const t = i / (points - 1);
-    const wave = Math.sin(i * 0.65) * 0.025 + Math.cos(i * 0.3) * 0.015;
+    const wave = Math.sin(i * 0.65) * 0.022 + Math.cos(i * 0.3) * 0.012;
     const trend = (t - 0.5) * (Number(item?.changePct || 0) / 100) * 0.6;
-    const close = i === points - 1 ? base : Math.max(0.02, vwapPrice * (1 + trend + wave));
-    const vol = Math.max(10, Math.round((0.5 + 0.5 * Math.abs(Math.sin(i * 0.9 + 1))) * rvol * 100));
-    out.push({ label: `-${points - 1 - i}`, close, vol });
+    const close =
+      i === points - 1
+        ? base
+        : Math.max(0.02, vwapPrice * (1 + trend + wave));
+    const vol = Math.max(
+      10,
+      Math.round((0.5 + 0.5 * Math.abs(Math.sin(i * 0.9 + 1))) * rvol * 100)
+    );
+    out.push({ label: `-${points - 1 - i}`, close, vol, isSynthetic: true });
   }
   return out;
+}
+
+function computeVwapReference(item, series) {
+  const explicit = numOrNull(item?.vwap ?? item?.avwapPrice);
+  if (explicit !== null && explicit > 0) return explicit;
+  const base = numOrNull(item?.price);
+  const distPct = numOrNull(item?.avwapDistPct);
+  if (base !== null && distPct !== null) {
+    return base / Math.max(0.2, 1 + distPct / 100);
+  }
+  if (!series.length) return null;
+  const sum = series.reduce((acc, p) => acc + p.close, 0);
+  return sum / series.length;
 }
 
 function drawStockChart(item) {
@@ -174,7 +252,7 @@ function drawStockChart(item) {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const w = Math.max(300, Math.floor(rect.width || 700));
-  const h = Math.max(200, Math.floor(rect.height || 250));
+  const h = Math.max(210, Math.floor(rect.height || 250));
   canvas.width = w * dpr;
   canvas.height = h * dpr;
 
@@ -185,17 +263,26 @@ function drawStockChart(item) {
   const series = buildChartSeries(item);
   const closes = series.map((p) => p.close);
   const vols = series.map((p) => p.vol);
-  const targets = getTargetsList(item).map((t) => Number(t.price)).filter((n) => Number.isFinite(n));
+  const targets = getTargetsList(item)
+    .map((t) => Number(t.price))
+    .filter((n) => Number.isFinite(n));
   const stop = numOrNull(item?.plan?.stopLoss);
+  const vwapRef = computeVwapReference(item, series);
 
-  const allPrices = [...closes, ...targets, ...(stop ? [stop] : [])];
+  const allPrices = [
+    ...closes,
+    ...targets,
+    ...(stop ? [stop] : []),
+    ...(vwapRef ? [vwapRef] : []),
+  ];
   const minP = Math.min(...allPrices) * 0.97;
   const maxP = Math.max(...allPrices) * 1.03;
-  const pad = { top: 18, right: 64, bottom: 40, left: 14 };
+  const pad = { top: 18, right: 66, bottom: 40, left: 14 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
 
-  const yPrice = (p) => pad.top + ((maxP - p) / Math.max(0.0001, maxP - minP)) * plotH;
+  const yPrice = (p) =>
+    pad.top + ((maxP - p) / Math.max(0.0001, maxP - minP)) * plotH;
   const xAt = (i) => pad.left + (i / Math.max(1, series.length - 1)) * plotW;
 
   ctx.strokeStyle = "rgba(148,163,184,0.12)";
@@ -209,24 +296,27 @@ function drawStockChart(item) {
     const val = maxP - (g / 4) * (maxP - minP);
     ctx.fillStyle = "#94a3b8";
     ctx.font = "11px system-ui";
-    ctx.fillText(`$${val.toFixed(2)}`, w - pad.right + 6, y + 4);
+    ctx.fillText(formatPrice(val), w - pad.right + 6, y + 4);
   }
 
   const maxVol = Math.max(...vols, 1);
   for (let i = 0; i < series.length; i++) {
     const vh = (vols[i] / maxVol) * 28;
-    ctx.fillStyle = "rgba(52,211,153,0.16)";
+    const isHover = chartHoverIndex === i;
+    ctx.fillStyle = isHover
+      ? "rgba(52,211,153,0.42)"
+      : "rgba(52,211,153,0.16)";
     ctx.fillRect(xAt(i) - 3, h - pad.bottom - vh + 28, 6, vh);
   }
 
   const placedLabels = [];
   const minLabelGap = 15;
 
-  const drawLevelLine = (price, color, label) => {
+  const drawLevelLine = (price, color, label, dash = [5, 4]) => {
     if (!Number.isFinite(price) || price < minP || price > maxP) return;
     const y = yPrice(price);
     ctx.save();
-    ctx.setLineDash([5, 4]);
+    ctx.setLineDash(dash);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -244,10 +334,10 @@ function drawStockChart(item) {
     labelY = Math.max(pad.top + 10, Math.min(h - pad.bottom - 4, labelY));
     placedLabels.push(labelY);
 
-    ctx.fillStyle = "rgba(10, 16, 29, 0.85)";
-    const text = `${label} $${price.toFixed(2)}`;
+    const text = `${label} ${formatPrice(price)}`;
     ctx.font = "10px system-ui";
     const textW = ctx.measureText(text).width;
+    ctx.fillStyle = "rgba(10, 16, 29, 0.88)";
     ctx.fillRect(pad.left + 4, labelY - 10, textW + 8, 13);
 
     ctx.fillStyle = color;
@@ -255,6 +345,7 @@ function drawStockChart(item) {
     ctx.restore();
   };
 
+  if (vwapRef) drawLevelLine(vwapRef, "#fbbf24", "VWAP", [2, 3]);
   if (stop) drawLevelLine(stop, "#f87171", "SL");
   targets.forEach((p, idx) => drawLevelLine(p, "#34d399", `T${idx + 1}`));
 
@@ -268,6 +359,69 @@ function drawStockChart(item) {
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+
+  if (
+    chartHoverIndex !== null &&
+    chartHoverIndex >= 0 &&
+    chartHoverIndex < series.length
+  ) {
+    const pt = series[chartHoverIndex];
+    const hx = xAt(chartHoverIndex);
+    const hy = yPrice(pt.close);
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(226,232,240,0.35)";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hx, pad.top);
+    ctx.lineTo(hx, h - pad.bottom + 28);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = "#60a5fa";
+    ctx.beginPath();
+    ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    const boxText = `${pt.label} | ${formatPrice(pt.close)} | Vol ${formatCompactNum(pt.vol)}`;
+    ctx.font = "11px system-ui";
+    const boxW = ctx.measureText(boxText).width + 14;
+    const boxX = Math.min(w - pad.right - boxW - 4, Math.max(pad.left + 4, hx - boxW / 2));
+    const boxY = pad.top + 4;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    ctx.fillRect(boxX, boxY, boxW, 22);
+    ctx.strokeRect(boxX, boxY, boxW, 22);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillText(boxText, boxX + 7, boxY + 15);
+    ctx.restore();
+  }
+
+  canvas.onmousemove = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const relX = ev.clientX - r.left - pad.left;
+    if (relX < 0 || relX > plotW) {
+      if (chartHoverIndex !== null) {
+        chartHoverIndex = null;
+        drawStockChart(item);
+      }
+      return;
+    }
+    const idx = Math.round((relX / Math.max(1, plotW)) * (series.length - 1));
+    if (idx !== chartHoverIndex) {
+      chartHoverIndex = idx;
+      drawStockChart(item);
+    }
+  };
+
+  canvas.onmouseleave = () => {
+    if (chartHoverIndex !== null) {
+      chartHoverIndex = null;
+      drawStockChart(item);
+    }
+  };
 }
 
 function renderPivotPlanBlock(item) {
@@ -289,37 +443,42 @@ function renderPivotPlanBlock(item) {
   const targetsHtml = targets.length
     ? targets
         .map((t) => {
-          const ups = typeof t.upsidePct === "number" ? ` (+${t.upsidePct}%)` : "";
+          const ups =
+            typeof t.upsidePct === "number"
+              ? ` (${t.upsidePct >= 0 ? "+" : ""}${t.upsidePct}%)`
+              : "";
           const rr = typeof t.rr === "number" ? ` | R:R ${t.rr}` : "";
           const lock = t.requiresToolsConfirmation ? " • يتطلب ثبات" : "";
           return `
             <div class="target-pill">
-              <strong>T${t.level}</strong>
-              <span class="ltr-num">$${Number(t.price).toFixed(2)}${ups}${rr}</span>
-              <small>(${t.scaleOutPct ?? 0}%${lock})</small>
+              <strong>T${escapeHtml(t.level)}</strong>
+              <span class="ltr-num">${formatPrice(t.price)}${escapeHtml(ups)}${escapeHtml(rr)}</span>
+              <small>(${escapeHtml(t.scaleOutPct ?? 0)}%${escapeHtml(lock)})</small>
             </div>
           `;
         })
         .join("")
     : `<div class="target-pill">لا توجد أهداف محسوبة</div>`;
 
+  const entryLow = numOrNull(plan.entryLow);
+  const entryHigh = numOrNull(plan.entryHigh);
   const entryText =
-    plan.entryLow && plan.entryHigh
-      ? `$${Number(plan.entryLow).toFixed(2)} - $${Number(plan.entryHigh).toFixed(2)}`
+    entryLow !== null && entryHigh !== null
+      ? `${formatPrice(entryLow)} - ${formatPrice(entryHigh)}`
       : "—";
-  const stopText = plan.stopLoss ? `$${Number(plan.stopLoss).toFixed(2)}` : "—";
+  const stopText = formatPrice(plan.stopLoss);
 
   return `
     <div class="pivot-plan-card">
       <div class="pivot-header">
-        <span class="pivot-badge ${getPivotBadgeClass(grade)}">${grade}</span>
-        <span class="pivot-mode">${entryMode}</span>
+        <span class="pivot-badge ${getPivotBadgeClass(grade)}">${escapeHtml(grade)}</span>
+        <span class="pivot-mode">${escapeHtml(entryMode)}</span>
         <span class="pivot-tools-count ltr-num">ثبات الأدوات: ${confirmed}/${totalTools}</span>
       </div>
       <div class="pivot-tools-row">${toolChips}</div>
       <div class="pivot-levels-row">
-        <span>الدخول: <strong class="ltr-num">${entryText}</strong></span>
-        <span>وقف الخسارة: <strong class="ltr-num">${stopText}</strong></span>
+        <span>الدخول: <strong class="ltr-num">${escapeHtml(entryText)}</strong></span>
+        <span>وقف الخسارة: <strong class="ltr-num">${escapeHtml(stopText)}</strong></span>
       </div>
       <div class="targets-grid">${targetsHtml}</div>
     </div>
@@ -333,7 +492,9 @@ function syncScopeButtons() {
 }
 
 async function setScope(nextScope) {
-  const safeScope = ["market", "watchlist", "all"].includes(nextScope) ? nextScope : "market";
+  const safeScope = ["market", "watchlist", "all"].includes(nextScope)
+    ? nextScope
+    : "market";
   if (state.scope === safeScope && state.items.length > 0) return;
   state.scope = safeScope;
   state.cursor = 0;
@@ -343,16 +504,19 @@ async function setScope(nextScope) {
 }
 
 async function fetchRadarFeed({ append = false, force = false } = {}) {
-  if (state.isLoading) return;
-  state.isLoading = true;
+  if (feedAbortController) feedAbortController.abort();
+  feedAbortController = new AbortController();
 
+  state.isLoading = true;
   const refreshBtn = document.getElementById("refresh-btn");
   const loadMoreBtn = document.getElementById("load-more-btn");
   if (refreshBtn) refreshBtn.disabled = true;
   if (loadMoreBtn) loadMoreBtn.disabled = true;
 
   setStatus(
-    append ? `جاري تحميل المزيد من النطاق (${state.scope})...` : `جاري تحديث رادار الأسهم (${state.scope})...`,
+    append
+      ? `جاري تحميل المزيد من النطاق (${state.scope})...`
+      : `جاري تحديث رادار الأسهم (${state.scope})...`,
     "loading"
   );
 
@@ -366,7 +530,9 @@ async function fetchRadarFeed({ append = false, force = false } = {}) {
     });
     if (force) params.set("force", "1");
 
-    const res = await fetch(`${WORKER_BASE_URL}/radar-feed?${params.toString()}`);
+    const res = await fetch(`${WORKER_BASE_URL}/radar-feed?${params.toString()}`, {
+      signal: feedAbortController.signal,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const data = await res.json();
@@ -374,11 +540,12 @@ async function fetchRadarFeed({ append = false, force = false } = {}) {
     const incoming = Array.isArray(data.items) ? data.items : [];
 
     if (append) {
-      const seen = new Set(state.items.map((x) => x.ticker));
+      const seen = new Set(state.items.map((x) => x.ticker || x.symbol));
       const merged = [...state.items];
       for (const row of incoming) {
-        if (!seen.has(row.ticker)) {
-          seen.add(row.ticker);
+        const key = row.ticker || row.symbol;
+        if (key && !seen.has(key)) {
+          seen.add(key);
           merged.push(row);
         }
       }
@@ -389,10 +556,13 @@ async function fetchRadarFeed({ append = false, force = false } = {}) {
 
     state.hasMore = pag.hasMore;
     state.cursor = pag.nextCursor ?? cursor;
+    state.snapshotTs = data.snapshot_ts || null;
 
     const snapEl = document.getElementById("snapshot-meta");
     if (snapEl) {
-      const ts = data.snapshot_ts ? new Date(data.snapshot_ts).toLocaleTimeString("ar-SA") : "الآن";
+      const ts = data.snapshot_ts
+        ? new Date(data.snapshot_ts).toLocaleTimeString("ar-SA")
+        : "الآن";
       snapEl.textContent = `آخر لقطة: ${ts} • الإجمالي: ${state.items.length}`;
     }
 
@@ -400,16 +570,26 @@ async function fetchRadarFeed({ append = false, force = false } = {}) {
 
     const visible = getFilteredItems();
     if (visible.length > 0) {
-      const stillExists = visible.some((x) => x.ticker === state.selectedSymbol);
+      const firstTicker = visible[0].ticker || visible[0].symbol;
+      const stillExists = visible.some(
+        (x) => (x.ticker || x.symbol) === state.selectedSymbol
+      );
       if (!state.selectedSymbol || (!append && !stillExists)) {
-        await selectSymbol(visible[0].ticker);
+        await selectSymbol(firstTicker);
       }
     }
 
-    setStatus(`تم التحديث (${state.scope}) — ${visible.length} معروض من ${state.items.length}`, "ok");
+    setStatus(
+      `تم التحديث (${state.scope}) — ${visible.length} معروض من ${state.items.length}`,
+      "ok"
+    );
   } catch (err) {
+    if (err?.name === "AbortError") return;
     console.error("[RADAR_FEED_ERROR]", err);
-    setStatus(`تعذر جلب بيانات الرادار: ${err?.message || "Failed to fetch"}`, "error");
+    setStatus(
+      `تعذر جلب بيانات الرادار: ${err?.message || "Failed to fetch"}`,
+      "error"
+    );
     renderConnectionError(err);
   } finally {
     state.isLoading = false;
@@ -422,22 +602,42 @@ async function selectSymbol(symbol) {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
   if (!cleanSymbol) return;
 
+  if (quoteAbortController) quoteAbortController.abort();
+  quoteAbortController = new AbortController();
+  chartHoverIndex = null;
+
   state.selectedSymbol = cleanSymbol;
   renderRadarList();
   setStatus(`جاري فحص ${cleanSymbol}...`, "loading");
 
-  const feedFallback = state.items.find((x) => String(x.ticker || x.symbol).toUpperCase() === cleanSymbol);
+  const feedFallback = state.items.find(
+    (x) => String(x.ticker || x.symbol).toUpperCase() === cleanSymbol
+  );
 
   try {
-    const res = await fetch(`${WORKER_BASE_URL}/quote?symbol=${encodeURIComponent(cleanSymbol)}`);
+    const res = await fetch(
+      `${WORKER_BASE_URL}/quote?symbol=${encodeURIComponent(cleanSymbol)}`,
+      { signal: quoteAbortController.signal }
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const item = await res.json();
     if (item?.ok === false) throw new Error(item?.error || "تعذر جلب السهم");
 
-    const merged = feedFallback ? { ...feedFallback, ...item, plan: item.plan || feedFallback.plan } : item;
+    const merged = feedFallback
+      ? {
+          ...feedFallback,
+          ...item,
+          price: item.price ?? feedFallback.price,
+          plan: item.plan || feedFallback.plan,
+        }
+      : item;
     renderDetailsCard(merged);
-    setStatus(`تم عرض خطة ${cleanSymbol} (${merged.pivotGrade || merged.setupType || "—"})`, "ok");
+    setStatus(
+      `تم عرض خطة ${cleanSymbol} (${merged.pivotGrade || merged.setupType || "—"})`,
+      "ok"
+    );
   } catch (err) {
+    if (err?.name === "AbortError") return;
     console.error("[QUOTE_ERROR]", err);
     setStatus(`تعذر فحص ${cleanSymbol}: ${err?.message || "خطأ"}`, "error");
     if (feedFallback) {
@@ -460,6 +660,7 @@ function toggleWatchlist(symbol) {
     setStatus(`تمت إضافة ${clean} إلى قائمة المراقبة`, "ok");
   }
   saveWatchlist();
+  renderRadarList();
   if (lastRenderedItem) renderDetailsCard(lastRenderedItem);
   if (state.scope === "watchlist") fetchRadarFeed({ append: false, force: false });
 }
@@ -477,20 +678,22 @@ function renderRadarList() {
   } else {
     container.innerHTML = visible
       .map((item) => {
-        const ticker = item.ticker || item.symbol || "—";
+        const ticker = String(item.ticker || item.symbol || "—").toUpperCase();
         const grade = item.pivotGrade || item.setupType || "—";
         const t1 = getTargetsList(item)[0];
         const isWatched = state.watchlist.includes(ticker);
         const debt = getDebtRatio(item);
-        const debtLabel = debt !== null ? `L/A ${(debt * 100).toFixed(0)}%` : "L/A —";
+        const debtLabel =
+          debt !== null ? `L/A ${(debt * 100).toFixed(0)}%` : "L/A —";
+        const comp = getCompletenessMeta(item);
         return `
-          <button class="radar-row ${state.selectedSymbol === ticker ? "active" : ""}" data-symbol="${ticker}" type="button">
+          <button class="radar-row ${state.selectedSymbol === ticker ? "active" : ""}" data-symbol="${escapeHtml(ticker)}" type="button">
             <div>
-              <strong>${ticker}</strong> ${isWatched ? "★" : ""}
-              <small class="ltr-num">$${Number(item.price || 0).toFixed(2)}</small>
+              <strong>${escapeHtml(ticker)}</strong> ${isWatched ? "★" : ""}
+              <small class="ltr-num">${formatPrice(item.price)}</small>
             </div>
-            <span class="pivot-badge ${getPivotBadgeClass(grade)}">${grade}</span>
-            <small class="ltr-num">Score ${item.squeezeScore ?? "—"} | T1 ${t1 ? `$${t1.price}` : "—"} | ${debtLabel}</small>
+            <span class="pivot-badge ${getPivotBadgeClass(grade)}">${escapeHtml(grade)}</span>
+            <small class="ltr-num">Score ${escapeHtml(item.squeezeScore ?? "—")} | T1 ${t1 ? formatPrice(t1.price) : "—"} | ${escapeHtml(debtLabel)} | ${comp.pct}%</small>
           </button>
         `;
       })
@@ -510,16 +713,29 @@ function renderDetailsCard(item) {
   const container = document.getElementById("details-card");
   if (!container) return;
 
-  const symbol = item.ticker || item.symbol || "—";
+  const symbol = String(item.ticker || item.symbol || "—").toUpperCase();
   const isWatched = state.watchlist.includes(symbol);
   const debt = getDebtRatio(item);
   const debtText = debt !== null ? `${(debt * 100).toFixed(1)}%` : "غير متوفر";
-  const highDebtWarn = debt !== null && debt > 0.33;
+  const highDebtWarn = debt !== null && debt > DEBT_SAFETY_LIMIT;
+  const comp = getCompletenessMeta(item);
 
-  const floatText = formatCompactNum(item.freeFloat ?? item.floatShares ?? item.float);
-  const shortText = formatPctOrDash(item.shortInterestPct ?? item.shortFloatPct ?? item.shortInterest);
-  const ctbText = formatPctOrDash(item.ctbPct ?? item.costToBorrowPct ?? item.ctb);
+  const floatText = formatCompactNum(
+    item.freeFloat ?? item.floatShares ?? item.float
+  );
+  const shortText = formatPctOrDash(
+    item.shortInterestPct ?? item.shortFloatPct ?? item.shortInterest
+  );
+  const ctbText = formatPctOrDash(
+    item.ctbPct ?? item.costToBorrowPct ?? item.ctb
+  );
   const mcapText = formatCompactNum(item.marketCap ?? item.mcap);
+  const changeNum = numOrNull(item.changePct);
+  const changeText =
+    changeNum === null
+      ? "—"
+      : `${changeNum >= 0 ? "+" : ""}${changeNum.toFixed(2)}%`;
+
   const secList = Array.isArray(item.filings)
     ? item.filings
     : Array.isArray(item.secFilings)
@@ -530,14 +746,19 @@ function renderDetailsCard(item) {
 
   container.innerHTML = `
     <div class="details-head">
-      <h3>${symbol} — <span class="ltr-num">$${Number(item.price || 0).toFixed(2)} (${item.changePct ?? 0}%)</span></h3>
+      <h3>${escapeHtml(symbol)} — <span class="ltr-num">${formatPrice(item.price)} (${escapeHtml(changeText)})</span></h3>
       <div class="details-actions">
-        <span>CIK: ${item.cik || "—"}</span>
+        <span>CIK: ${escapeHtml(item.cik || "—")}</span>
+        <span class="ltr-num">اكتمال: ${comp.pct}%</span>
         <button id="toggle-watch-btn" type="button">${isWatched ? "إزالة من المراقبة" : "إضافة للمراقبة"}</button>
       </div>
     </div>
 
-    ${highDebtWarn ? `<div class="warn-banner">تحذير مخاطر: نسبة الديون (L/A) عند ${debtText} وتتجاوز حد 33%.</div>` : ""}
+    ${
+      highDebtWarn
+        ? `<div class="warn-banner">تحذير مخاطر: نسبة الديون (L/A) عند ${escapeHtml(debtText)} وتتجاوز حد 33%.</div>`
+        : ""
+    }
 
     <div class="chart-panel">
       <div class="chart-header">
@@ -556,21 +777,30 @@ function renderDetailsCard(item) {
     ${renderPivotPlanBlock(item)}
 
     <div class="metrics-grid">
-      <div class="metric-box">RVOL<strong class="ltr-num">${item.rvol ?? "—"}x</strong></div>
-      <div class="metric-box">AVWAP<strong class="ltr-num">${formatPctOrDash(item.avwapDistPct)}</strong></div>
-      <div class="metric-box">ATR<strong class="ltr-num">${formatPctOrDash(item.atrPct)}</strong></div>
-      <div class="metric-box">الديون (L/A)<strong class="ltr-num">${debtText}</strong></div>
-      <div class="metric-box">Free Float<strong class="ltr-num">${floatText}</strong></div>
-      <div class="metric-box">Short Interest<strong class="ltr-num">${shortText}</strong></div>
-      <div class="metric-box">CTB<strong class="ltr-num">${ctbText}</strong></div>
-      <div class="metric-box">Market Cap<strong class="ltr-num">${mcapText}</strong></div>
+      <div class="metric-box">RVOL<strong class="ltr-num">${escapeHtml(item.rvol ?? "—")}x</strong></div>
+      <div class="metric-box">AVWAP<strong class="ltr-num">${escapeHtml(formatPctOrDash(item.avwapDistPct))}</strong></div>
+      <div class="metric-box">ATR<strong class="ltr-num">${escapeHtml(formatPctOrDash(item.atrPct))}</strong></div>
+      <div class="metric-box">الديون (L/A)<strong class="ltr-num">${escapeHtml(debtText)}</strong></div>
+      <div class="metric-box">Free Float<strong class="ltr-num">${escapeHtml(floatText)}</strong></div>
+      <div class="metric-box">Short Interest<strong class="ltr-num">${escapeHtml(shortText)}</strong></div>
+      <div class="metric-box">CTB<strong class="ltr-num">${escapeHtml(ctbText)}</strong></div>
+      <div class="metric-box">Market Cap<strong class="ltr-num">${escapeHtml(mcapText)}</strong></div>
     </div>
 
     <div class="intel-section">
       <h4>إشعارات SEC والأخبار</h4>
       ${
         secList.length
-          ? `<ul class="news-list">${secList.slice(0, 5).map((n) => `<li>${typeof n === "string" ? n : n.title || n.form || JSON.stringify(n)}</li>`).join("")}</ul>`
+          ? `<ul class="news-list">${secList
+              .slice(0, 5)
+              .map((n) => {
+                const label =
+                  typeof n === "string"
+                    ? n
+                    : n?.title || n?.form || JSON.stringify(n);
+                return `<li>${escapeHtml(label)}</li>`;
+              })
+              .join("")}</ul>`
           : `<div class="details-meta">لا توجد إشعارات SEC أو أخبار إضافية مرفقة لهذا الرمز حالياً.</div>`
       }
     </div>
@@ -580,27 +810,34 @@ function renderDetailsCard(item) {
 
   drawStockChart(item);
 
-  document.getElementById("toggle-watch-btn")?.addEventListener("click", () => toggleWatchlist(symbol));
+  document
+    .getElementById("toggle-watch-btn")
+    ?.addEventListener("click", () => toggleWatchlist(symbol));
 
-  document.getElementById("share-tg-btn")?.addEventListener("click", async (ev) => {
-    const btn = ev.currentTarget;
-    btn.disabled = true;
-    setStatus(`جاري إرسال ${symbol} إلى التليجرام...`, "loading");
-    try {
-      const res = await fetch(`${WORKER_BASE_URL}/share-telegram`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok) throw new Error(data?.error || "فشل الإرسال");
-      setStatus(`تم إرسال ${symbol} إلى التليجرام بنجاح`, "ok");
-    } catch (err) {
-      setStatus(`تعذر الإرسال إلى التليجرام: ${err?.message || "خطأ"}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  document
+    .getElementById("share-tg-btn")
+    ?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      setStatus(`جاري إرسال ${symbol} إلى التليجرام...`, "loading");
+      try {
+        const res = await fetch(`${WORKER_BASE_URL}/share-telegram`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ symbol }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) throw new Error(data?.error || "فشل الإرسال");
+        setStatus(`تم إرسال ${symbol} إلى التليجرام بنجاح`, "ok");
+      } catch (err) {
+        setStatus(
+          `تعذر الإرسال إلى التليجرام: ${err?.message || "خطأ"}`,
+          "error"
+        );
+      } finally {
+        btn.disabled = false;
+      }
+    });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
