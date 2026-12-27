@@ -1,189 +1,25 @@
-<!doctype html>
-<html lang="ar" dir="rtl">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:," />
-    <title>Small Cap Radar — رادار الارتكاز والسكويز (4H + 13F)</title>
-    <style>
-      :root { --bg:#0b101b; --panel:#0f172a; --card:#131b2e; --text:#e5e7eb; --muted:#94a3b8; --border:rgba(148,163,184,.18); --accent:#34d399; }
-      * { box-sizing:border-box; }
-      body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif; direction:rtl; }
-      .ltr-num { direction:ltr; unicode-bidi:isolate; }
-      .top-bar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:14px; padding:16px 20px; background:var(--panel); border-bottom:1px solid var(--border); }
-      .brand h1 { margin:0; font-size:1.3rem; }
-      .subtitle { font-size:.84rem; color:var(--muted); }
-      .actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-      .search-form { display:flex; gap:6px; }
-      .search-form input { width:180px; padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); }
-      .scope-switch, .tf-switch { display:inline-flex; border-radius:8px; overflow:hidden; border:1px solid var(--border); background:var(--card); }
-      button { padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); cursor:pointer; }
-      .scope-switch button, .tf-switch button { border:0; border-radius:0; padding:6px 10px; font-size:.8rem; }
-      button.active { background:rgba(52,211,153,.2); color:var(--accent); font-weight:700; }
-      .quality-bar, .status-bar { display:flex; flex-wrap:wrap; gap:10px; padding:10px 20px; background:#0d1424; border-bottom:1px solid var(--border); font-size:.84rem; color:var(--muted); }
-      .status-bar[data-status-type="ok"] { color:#34d399; }
-      .status-bar[data-status-type="error"] { color:#f87171; }
-      .layout { display:grid; grid-template-columns:330px 1fr; gap:16px; padding:18px 20px; max-width:1460px; margin:0 auto; }
-      .sidebar, .details-card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
-      .radar-row { width:100%; display:flex; flex-direction:column; gap:5px; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); margin-bottom:8px; text-align:right; }
-      .radar-row.active { border-color:var(--accent); }
-      .chart-panel, .pivot-plan-card, .intel-section { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; }
-      .chart-canvas { width:100%; height:250px; display:block; border-radius:8px; background:#0a101d; }
-      .metrics-grid, .targets-grid, .intel-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; margin-bottom:12px; }
-      .metric-box, .target-pill { padding:10px; border-radius:9px; background:rgba(255,255,255,.03); border:1px solid var(--border); font-size:.85rem; }
-      .btn-tg { background:rgba(56,189,248,.16); border-color:rgba(56,189,248,.45); color:#7dd3fc; font-weight:700; }
-      @media (max-width:960px) { .layout { grid-template-columns:1fr; } }
-    </style>
-  </head>
-  <body>
-    <header class="top-bar">
-      <div class="brand">
-        <h1>Small Cap Radar</h1>
-        <span class="subtitle">رادار الأسهم الجاهزة — فريم 4H، أهداف T1–T3، وملفات 13F</span>
-      </div>
-      <div class="actions">
-        <form id="symbol-search-form" class="search-form">
-          <input id="symbol-search-input" type="text" placeholder="مثال: UAMY" maxlength="10" />
-          <button type="submit">فحص</button>
-        </form>
-        <div class="scope-switch">
-          <button type="button" class="scope-btn active" data-scope="market">السوق</button>
-          <button type="button" class="scope-btn" data-scope="watchlist">المراقبة</button>
-          <button type="button" class="scope-btn" data-scope="all">الكل</button>
-        </div>
-        <button id="refresh-btn" type="button">تحديث فوري</button>
-      </div>
-    </header>
-    <div class="quality-bar">
-      <label><input id="filter-ready-only" type="checkbox" checked /> الجاهزة فقط</label>
-      <label><input id="filter-safe-debt" type="checkbox" /> الديون ≤ 33%</label>
-      <span id="snapshot-meta" style="margin-inline-start:auto;">في انتظار اللقطة...</span>
+const fmtCompactUsd = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  return fmtPrice(n);
+};
+
+function renderF13Box(item) {
+  const list = Array.isArray(item.f13) ? item.f13 : [];
+  const status = item.f13Available
+    ? "13F حديث"
+    : item.f13IsStaleFiling
+    ? "ملفات قديمة (غير حديثة)"
+    : list.length
+    ? "SC 13G/13D فقط"
+    : "لا توجد ملفات";
+  const rows = list.slice(0, 4).map((e) => `<li><span class="ltr-num">${e.form || "13F"} — ${e.date || "—"}</span></li>`).join("");
+  return `
+    <div class="intel-section">
+      <strong>ملفات المؤسسات (13F):</strong> ${status}
+      ${rows ? `<ul style="margin:6px 0 0;padding-inline-start:18px;">${rows}</ul>` : ""}
     </div>
-    <div id="status-bar" class="status-bar">جاهز...</div>
-    <main class="layout">
-      <aside class="sidebar">
-        <h3>الأسهم المرصودة (<span id="radar-count">0</span>)</h3>
-        <div id="radar-list"></div>
-      </aside>
-      <section class="details-card" id="details-card">جاري التحميل...</section>
-    </main>
-    <script>
-      const WORKER_BASE_URL = "https://small-cap-radar-proxy.eem23770.workers.dev";
-      const state = { items: [], scope: "market", timeframe: "4h", selectedSymbol: null, watchlist: ["UAMY", "BRSP", "BATL"], readyOnly: true, safeDebtOnly: false };
-      let feedCtrl = null, quoteCtrl = null, lastItem = null;
-
-      const setStatus = (msg, type = "info") => { const el = document.getElementById("status-bar"); el.textContent = msg; el.dataset.statusType = type; };
-      const fmtPrice = (v) => Number.isFinite(Number(v)) ? (Number(v) < 1 ? `$${Number(v).toFixed(4)}` : `$${Number(v).toFixed(2)}`) : "—";
-
-      async function fetchFeed(force = false) {
-        if (feedCtrl) feedCtrl.abort();
-        feedCtrl = new AbortController();
-        setStatus("جاري تحميل الرادار...", "loading");
-        try {
-          const qs = new URLSearchParams({ scope: state.scope, watchlist: state.watchlist.join(",") });
-          if (force) qs.set("force", "1");
-          const res = await fetch(`${WORKER_BASE_URL}/radar-feed?${qs}`, { signal: feedCtrl.signal });
-          const data = await res.json();
-          state.items = Array.isArray(data.items) ? data.items : [];
-          document.getElementById("snapshot-meta").textContent = `آخر لقطة: ${new Date(data.snapshot_ts || Date.now()).toLocaleTimeString("ar-SA")}`;
-          renderList();
-          const first = state.items[0]?.ticker;
-          if (first) await selectSymbol(first);
-          setStatus(`تم التحديث (${state.items.length} سهم)`, "ok");
-        } catch (e) { if (e?.name !== "AbortError") setStatus(`خطأ: ${e?.message || "تعذر الاتصال"}`, "error"); }
-      }
-
-      async function selectSymbol(sym) {
-        const symbol = String(sym || "").trim().toUpperCase();
-        if (!symbol) return;
-        if (quoteCtrl) quoteCtrl.abort();
-        quoteCtrl = new AbortController();
-        state.selectedSymbol = symbol;
-        renderList();
-        try {
-          const res = await fetch(`${WORKER_BASE_URL}/quote?symbol=${encodeURIComponent(symbol)}&timeframe=${state.timeframe}`, { signal: quoteCtrl.signal });
-          const item = await res.json();
-          renderDetails(item);
-        } catch (e) { if (e?.name !== "AbortError") setStatus(`تعذر فحص ${symbol}`, "error"); }
-      }
-
-      function renderList() {
-        const filtered = state.items.filter((it) => {
-          if (state.readyOnly && String(it.pivotGrade || "").includes("محظور")) return false;
-          if (state.safeDebtOnly && typeof it.debtToAssets === "number" && it.debtToAssets > 0.33) return false;
-          return true;
-        });
-        document.getElementById("radar-count").textContent = String(filtered.length);
-        const listEl = document.getElementById("radar-list");
-        listEl.innerHTML = filtered.map((it) => `<button class="radar-row ${state.selectedSymbol === it.ticker ? "active" : ""}" data-sym="${it.ticker}" type="button"><strong>${it.ticker} — ${fmtPrice(it.price)}</strong><small>${it.pivotGrade || "—"} | Score ${it.squeezeScore ?? "—"}</small></button>`).join("");
-        listEl.querySelectorAll("[data-sym]").forEach((b) => b.addEventListener("click", () => selectSymbol(b.dataset.sym)));
-      }
-
-      function drawChart(item) {
-        const canvas = document.getElementById("stock-chart");
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        const w = canvas.width = canvas.clientWidth || 680, h = canvas.height = 250;
-        ctx.clearRect(0, 0, w, h);
-        const closes = (item.candles || []).map((c) => Number(c.c)).filter(Number.isFinite);
-        const base = closes.length ? closes : [Number(item.price || 1)];
-        const min = Math.min(...base) * 0.97, max = Math.max(...base) * 1.03;
-        ctx.strokeStyle = "#34d399"; ctx.lineWidth = 2; ctx.beginPath();
-        base.forEach((p, i) => {
-          const x = 16 + (i / Math.max(1, base.length - 1)) * (w - 32);
-          const y = 20 + ((max - p) / Math.max(0.0001, max - min)) * (h - 40);
-          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      }
-
-      function renderDetails(item) {
-        lastItem = item;
-        const plan = item.plan || {};
-        const targets = (item.targets || plan.targets || []).map((t) => `<div class="target-pill">T${t.level}: <strong>${fmtPrice(t.price)}</strong></div>`).join("");
-        document.getElementById("details-card").innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <h3>${item.ticker} — <span class="ltr-num">${fmtPrice(item.price)}</span></h3>
-            <div class="tf-switch">
-              <button type="button" class="${state.timeframe === "1h" ? "active" : ""}" data-tf="1h">1H</button>
-              <button type="button" class="${state.timeframe === "4h" ? "active" : ""}" data-tf="4h">4H</button>
-              <button type="button" class="${state.timeframe === "1d" ? "active" : ""}" data-tf="1d">1D</button>
-            </div>
-          </div>
-          <div class="chart-panel"><canvas id="stock-chart" class="chart-canvas"></canvas></div>
-          <div class="pivot-plan-card">
-            <strong>${item.pivotGrade || "—"}</strong> | الدخول: ${fmtPrice(plan.entryLow)} - ${fmtPrice(plan.entryHigh)} | وقف: ${fmtPrice(plan.stopLoss)}
-            <div class="targets-grid" style="margin-top:8px;">${targets}</div>
-          </div>
-          <div class="metrics-grid">
-            <div class="metric-box">Market Cap<strong>${fmtPrice(item.marketCap)}</strong></div>
-            <div class="metric-box">Short Interest<strong>${item.shortInterestPct ?? "—"}%</strong></div>
-            <div class="metric-box">RVOL<strong>${item.rvol ?? "—"}x</strong></div>
-            <div class="metric-box">الديون (L/A)<strong>${typeof item.debtToAssets === "number" ? `${(item.debtToAssets * 100).toFixed(1)}%` : "—"}</strong></div>
-          </div>
-          <button id="share-tg-btn" class="btn-tg" type="button">إرسال إلى التليجرام (${state.timeframe.toUpperCase()})</button>
-        `;
-        drawChart(item);
-        document.querySelectorAll("[data-tf]").forEach((b) => b.addEventListener("click", () => { state.timeframe = b.dataset.tf; selectSymbol(item.ticker); }));
-        document.getElementById("share-tg-btn").addEventListener("click", async () => {
-          const res = await fetch(`${WORKER_BASE_URL}/share-telegram`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: item.ticker, timeframe: state.timeframe }) });
-          const d = await res.json().catch(() => ({}));
-          setStatus(d?.ok ? `تم إرسال ${item.ticker} للتليجرام` : "فشل الإرسال للتليجرام", d?.ok ? "ok" : "error");
-        });
-      }
-
-      document.addEventListener("DOMContentLoaded", () => {
-        document.querySelectorAll(".scope-btn").forEach((b) => b.addEventListener("click", () => {
-          document.querySelectorAll(".scope-btn").forEach((x) => x.classList.remove("active"));
-          b.classList.add("active");
-          state.scope = b.dataset.scope;
-          fetchFeed(false);
-        }));
-        document.getElementById("filter-ready-only").addEventListener("change", (e) => { state.readyOnly = e.target.checked; renderList(); });
-        document.getElementById("refresh-btn").addEventListener("click", () => fetchFeed(true));
-        document.getElementById("symbol-search-form").addEventListener("submit", (e) => { e.preventDefault(); const v = document.getElementById("symbol-search-input").value.trim().toUpperCase(); if (v) selectSymbol(v); });
-        fetchFeed(false);
-      });
-    </script>
-  </body>
-</html>
+  `;
+}
