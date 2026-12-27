@@ -47,14 +47,31 @@ function saveWatchlist() {
 }
 
 function numOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
 
+function formatPctOrDash(val) {
+  const n = numOrNull(val);
+  return n === null ? "—" : `${n}%`;
+}
+
+function formatCompactNum(val) {
+  const n = numOrNull(val);
+  if (n === null) return "—";
+  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(n);
+}
+
 function getDebtRatio(item) {
-  const direct = numOrNull(item?.debtToAssets ?? item?.debt_to_assets ?? item?.leverageRatio);
+  const direct = numOrNull(
+    item?.debtToAssets ?? item?.debt_to_assets ?? item?.leverageRatio ?? item?.liabilitiesToAssets
+  );
   if (direct !== null) return direct > 1.5 ? direct / 100 : direct;
-  const pct = numOrNull(item?.debtToAssetsPct);
+  const pct = numOrNull(item?.debtToAssetsPct ?? item?.debt_to_assets_pct);
   return pct !== null ? pct / 100 : null;
 }
 
@@ -174,7 +191,7 @@ function drawStockChart(item) {
   const allPrices = [...closes, ...targets, ...(stop ? [stop] : [])];
   const minP = Math.min(...allPrices) * 0.97;
   const maxP = Math.max(...allPrices) * 1.03;
-  const pad = { top: 14, right: 62, bottom: 38, left: 12 };
+  const pad = { top: 18, right: 64, bottom: 40, left: 14 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
 
@@ -202,6 +219,9 @@ function drawStockChart(item) {
     ctx.fillRect(xAt(i) - 3, h - pad.bottom - vh + 28, 6, vh);
   }
 
+  const placedLabels = [];
+  const minLabelGap = 15;
+
   const drawLevelLine = (price, color, label) => {
     if (!Number.isFinite(price) || price < minP || price > maxP) return;
     const y = yPrice(price);
@@ -213,9 +233,25 @@ function drawStockChart(item) {
     ctx.moveTo(pad.left, y);
     ctx.lineTo(w - pad.right, y);
     ctx.stroke();
-    ctx.fillStyle = color;
+    ctx.setLineDash([]);
+
+    let labelY = y - 4;
+    for (const prevY of placedLabels) {
+      if (Math.abs(labelY - prevY) < minLabelGap) {
+        labelY = prevY - minLabelGap;
+      }
+    }
+    labelY = Math.max(pad.top + 10, Math.min(h - pad.bottom - 4, labelY));
+    placedLabels.push(labelY);
+
+    ctx.fillStyle = "rgba(10, 16, 29, 0.85)";
+    const text = `${label} $${price.toFixed(2)}`;
     ctx.font = "10px system-ui";
-    ctx.fillText(`${label} $${price.toFixed(2)}`, pad.left + 6, y - 3);
+    const textW = ctx.measureText(text).width;
+    ctx.fillRect(pad.left + 4, labelY - 10, textW + 8, 13);
+
+    ctx.fillStyle = color;
+    ctx.fillText(text, pad.left + 8, labelY);
     ctx.restore();
   };
 
@@ -390,18 +426,25 @@ async function selectSymbol(symbol) {
   renderRadarList();
   setStatus(`جاري فحص ${cleanSymbol}...`, "loading");
 
+  const feedFallback = state.items.find((x) => String(x.ticker || x.symbol).toUpperCase() === cleanSymbol);
+
   try {
     const res = await fetch(`${WORKER_BASE_URL}/quote?symbol=${encodeURIComponent(cleanSymbol)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const item = await res.json();
     if (item?.ok === false) throw new Error(item?.error || "تعذر جلب السهم");
 
-    renderDetailsCard(item);
-    setStatus(`تم عرض خطة ${cleanSymbol} (${item.pivotGrade || item.setupType || "—"})`, "ok");
+    const merged = feedFallback ? { ...feedFallback, ...item, plan: item.plan || feedFallback.plan } : item;
+    renderDetailsCard(merged);
+    setStatus(`تم عرض خطة ${cleanSymbol} (${merged.pivotGrade || merged.setupType || "—"})`, "ok");
   } catch (err) {
     console.error("[QUOTE_ERROR]", err);
     setStatus(`تعذر فحص ${cleanSymbol}: ${err?.message || "خطأ"}`, "error");
-    renderConnectionError(err);
+    if (feedFallback) {
+      renderDetailsCard(feedFallback);
+    } else {
+      renderConnectionError(err);
+    }
   }
 }
 
@@ -434,15 +477,16 @@ function renderRadarList() {
   } else {
     container.innerHTML = visible
       .map((item) => {
+        const ticker = item.ticker || item.symbol || "—";
         const grade = item.pivotGrade || item.setupType || "—";
         const t1 = getTargetsList(item)[0];
-        const isWatched = state.watchlist.includes(item.ticker);
+        const isWatched = state.watchlist.includes(ticker);
         const debt = getDebtRatio(item);
         const debtLabel = debt !== null ? `L/A ${(debt * 100).toFixed(0)}%` : "L/A —";
         return `
-          <button class="radar-row ${state.selectedSymbol === item.ticker ? "active" : ""}" data-symbol="${item.ticker}" type="button">
+          <button class="radar-row ${state.selectedSymbol === ticker ? "active" : ""}" data-symbol="${ticker}" type="button">
             <div>
-              <strong>${item.ticker}</strong> ${isWatched ? "★" : ""}
+              <strong>${ticker}</strong> ${isWatched ? "★" : ""}
               <small class="ltr-num">$${Number(item.price || 0).toFixed(2)}</small>
             </div>
             <span class="pivot-badge ${getPivotBadgeClass(grade)}">${grade}</span>
@@ -472,11 +516,17 @@ function renderDetailsCard(item) {
   const debtText = debt !== null ? `${(debt * 100).toFixed(1)}%` : "غير متوفر";
   const highDebtWarn = debt !== null && debt > 0.33;
 
-  const floatText = item.freeFloat || item.floatShares ? String(item.freeFloat || item.floatShares) : "—";
-  const shortText = item.shortInterestPct !== undefined ? `${item.shortInterestPct}%` : "—";
-  const ctbText = item.ctbPct !== undefined ? `${item.ctbPct}%` : "—";
-  const mcapText = item.marketCap || item.mcap || "—";
-  const secList = Array.isArray(item.filings) ? item.filings : Array.isArray(item.news) ? item.news : [];
+  const floatText = formatCompactNum(item.freeFloat ?? item.floatShares ?? item.float);
+  const shortText = formatPctOrDash(item.shortInterestPct ?? item.shortFloatPct ?? item.shortInterest);
+  const ctbText = formatPctOrDash(item.ctbPct ?? item.costToBorrowPct ?? item.ctb);
+  const mcapText = formatCompactNum(item.marketCap ?? item.mcap);
+  const secList = Array.isArray(item.filings)
+    ? item.filings
+    : Array.isArray(item.secFilings)
+      ? item.secFilings
+      : Array.isArray(item.news)
+        ? item.news
+        : [];
 
   container.innerHTML = `
     <div class="details-head">
@@ -507,8 +557,8 @@ function renderDetailsCard(item) {
 
     <div class="metrics-grid">
       <div class="metric-box">RVOL<strong class="ltr-num">${item.rvol ?? "—"}x</strong></div>
-      <div class="metric-box">AVWAP<strong class="ltr-num">${item.avwapDistPct ?? "—"}%</strong></div>
-      <div class="metric-box">ATR<strong class="ltr-num">${item.atrPct ?? "—"}%</strong></div>
+      <div class="metric-box">AVWAP<strong class="ltr-num">${formatPctOrDash(item.avwapDistPct)}</strong></div>
+      <div class="metric-box">ATR<strong class="ltr-num">${formatPctOrDash(item.atrPct)}</strong></div>
       <div class="metric-box">الديون (L/A)<strong class="ltr-num">${debtText}</strong></div>
       <div class="metric-box">Free Float<strong class="ltr-num">${floatText}</strong></div>
       <div class="metric-box">Short Interest<strong class="ltr-num">${shortText}</strong></div>
