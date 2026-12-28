@@ -13,6 +13,9 @@
     .brand small { display:block; margin-top:4px; font-size:0.85rem; color:var(--muted); }
     .status { font-size:0.85rem; color:var(--muted); }
     .container { max-width:1460px; margin:0 auto; padding:18px 20px; }
+    .filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+    .filter-chip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:0.82rem; user-select:none; }
+    .filter-chip.active { background:rgba(52,211,153,0.2); border-color:var(--accent); color:var(--accent); font-weight:700; }
     .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
     .stat { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; text-align:center; }
     .stat span { display:block; font-size:0.85rem; color:var(--muted); margin-bottom:6px; }
@@ -41,7 +44,6 @@
     .targets { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-top:8px; }
     .target-box { background:rgba(255,255,255,0.04); border:1px solid var(--border); border-radius:8px; padding:8px; font-size:0.82rem; }
     #chartContainer { height:350px; margin-top:10px; border-radius:8px; overflow:hidden; }
-    details summary { cursor:pointer; color:#60a5fa; }
     @media (max-width:960px) { .grid { grid-template-columns:1fr; } }
   </style>
 </head>
@@ -71,8 +73,10 @@
       </form>
     </section>
 
+    <div class="filters" id="filtersBar"></div>
+
     <section class="stats">
-      <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>قائمة المتابعة الحالية</small></article>
+      <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>بعد الفلترة</small></article>
       <article class="stat"><span>مرشحو الارتكاز</span><b id="squeezeScore">—</b><small id="squeezeLabel">درجة جاهزية آخر سهم</small></article>
       <article class="stat"><span>فرص المضاربة اللحظية</span><b id="intradayOpportunity">—</b><small>RVOL + التغير</small></article>
       <article class="stat"><span>آخر تحديث للسوق</span><b id="lastPrice">—</b><small id="lastUpdateTime">لا توجد بيانات سوق متصلة</small></article>
@@ -107,7 +111,19 @@
   <script>
     const WORKER_URL = "https://small-cap-radar-proxy.eem23770.workers.dev";
     let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
+    let allRadarItems = [];
+    let activeFilters = new Set();
     let chartInstance = null;
+
+    const FILTERS = [
+      { id: "strong", label: "🔥 ارتكاز قوي فقط", test: (it) => (it.squeezeScore ?? 0) >= 65 && (it.shortInterestPct ?? 0) >= 10 && (it.rvol ?? 0) >= 1.5 },
+      { id: "rvol2", label: "RVOL ≥ 2x", test: (it) => (it.rvol ?? 0) >= 2 },
+      { id: "short15", label: "Short ≥ 15%", test: (it) => (it.shortInterestPct ?? 0) >= 15 },
+      { id: "nodil", label: "لا تخفيف حديث", test: (it) => !it.hasDilutionRisk },
+      { id: "has13f", label: "13F موجود", test: (it) => it.f13Available || it.f13Signal === "ACCUMULATION" || it.f13Signal === "FILED" },
+      { id: "smallcap", label: "السعر < $5", test: (it) => (it.price ?? 999) < 5 },
+      { id: "nearvwap", label: "AVWAP ≤ 2%", test: (it) => Math.abs(it.avwapDistPct ?? 99) <= 2 },
+    ];
 
     function formatNumber(num) {
       if (num === undefined || num === null) return "غير متوفر";
@@ -134,10 +150,41 @@
       return result;
     }
 
+    function renderFilters() {
+      const bar = document.getElementById("filtersBar");
+      if (!bar) return;
+      bar.innerHTML = FILTERS.map(f => `<span class="filter-chip ${activeFilters.has(f.id) ? "active" : ""}" data-id="${f.id}">${f.label}</span>`).join("");
+      bar.querySelectorAll(".filter-chip").forEach(chip => {
+        chip.addEventListener("click", () => {
+          const id = chip.dataset.id;
+          if (activeFilters.has(id)) activeFilters.delete(id); else activeFilters.add(id);
+          renderFilters();
+          applyFilters();
+        });
+      });
+    }
+
+    function getFilteredItems() {
+      if (!activeFilters.size) return allRadarItems;
+      return allRadarItems.filter(it => {
+        for (const id of activeFilters) {
+          const f = FILTERS.find(x => x.id === id);
+          if (f && !f.test(it)) return false;
+        }
+        return true;
+      });
+    }
+
+    function applyFilters() {
+      const filtered = getFilteredItems();
+      renderRadarList(filtered);
+      document.getElementById("watchCount").textContent = filtered.length;
+      document.getElementById("status").innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل — ${filtered.length} سهم بعد الفلترة`;
+    }
+
     function updateStats(item, scoreData) {
       const els = document.querySelectorAll(".stats .stat b");
       if (els.length < 4) return;
-      // 1) مرشحو الارتكاز
       if (scoreData) {
         els[1].textContent = `${scoreData.score}/100`;
         const scoreColor = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
@@ -145,14 +192,12 @@
         const labelEl = document.getElementById("squeezeLabel");
         if (labelEl) labelEl.textContent = scoreData.rating || "—";
       }
-      // 2) فرص المضاربة اللحظية = RVOL + التغير
       if (item) {
         const rvol = item.rvol != null ? Number(item.rvol).toFixed(2) + "x" : "—";
         const pct = item.changePct != null ? Number(item.changePct).toFixed(2) + "%" : "—";
         els[2].textContent = `${rvol} | ${pct}`;
         els[2].style.color = (item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444";
       }
-      // 3) آخر تحديث للسوق
       if (item && item.price != null) {
         els[3].textContent = formatPrice(item.price);
         const timeEl = document.getElementById("lastUpdateTime");
@@ -191,7 +236,6 @@
 
     function renderWatchList() {
       const listEl = document.getElementById("watchList");
-      const countEl = document.getElementById("watchCount");
       if (!listEl) return;
       if (!watchList.length) { listEl.innerHTML = "لم تضف أي سهم حتى الآن."; listEl.style.color = "#94a3b8"; }
       else {
@@ -199,7 +243,6 @@
         listEl.innerHTML = watchList.map(t => `<span class="chip" data-ticker="${t}">${t}</span>`).join("");
         listEl.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => loadTickerData(c.dataset.ticker)));
       }
-      if (countEl) countEl.textContent = watchList.length;
     }
 
     function getBadgeClass(label) {
@@ -208,6 +251,23 @@
       if (label.includes("ممتد") || label.includes("ناقص") || label.includes("تهدئة")) return "badge-warn";
       if (label.includes("قوي") || label.includes("ارتكاز")) return "badge-ok";
       return "badge-info";
+    }
+
+    function renderRadarList(items) {
+      const listEl = document.getElementById("radarList");
+      if (!listEl) return;
+      if (!items.length) { listEl.innerHTML = `<p class="muted">لا توجد أسهم تطابق الفلاتر.</p>`; return; }
+      const sorted = [...items].sort((a, b) => (b.squeezeScore ?? 0) - (a.squeezeScore ?? 0) || (b.rvol ?? 0) - (a.rvol ?? 0));
+      listEl.innerHTML = sorted.map(it => {
+        const sc = it.squeezeScore ?? 0;
+        const color = sc >= 75 ? "#34d399" : sc >= 55 ? "#fbbf24" : sc >= 35 ? "#60a5fa" : "#94a3b8";
+        return `<div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${color};">
+          <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${sc}/100 (${it.squeezeLabel || "—"})</div>
+          <div style="font-size:0.75rem; color:#94a3b8;">السعر: ${formatPrice(it.price)} | التغير: ${it.changePct ?? "—"}% | RVOL: ${it.rvol ?? "—"}x</div>
+          <div style="font-size:0.75rem; color:#94a3b8;">SI: ${it.shortInterestPct ?? "—"}% | ${it.hasDilutionRisk ? "⚠️ تخفيف" : "✅ لا تخفيف"}</div>
+        </div>`;
+      }).join("");
+      listEl.querySelectorAll("[data-ticker]").forEach(el => el.addEventListener("click", () => loadTickerData(el.dataset.ticker)));
     }
 
     async function loadTickerData(ticker) {
@@ -226,7 +286,6 @@
         const rating = item.squeezeLabel || item.pivotGrade || "—";
         const scoreData = { score, rating };
 
-        // عرض التحليل
         const aEl = document.getElementById("analysisResults");
         if (aEl) {
           const mcap = item.marketCap ?? 0;
@@ -257,19 +316,8 @@
             ${targetsHtml}
           `;
         }
-        const fEl = document.getElementById("filingsResults");
-        if (fEl) {
-          const targets = Array.isArray(item.targets) ? item.targets : [];
-          fEl.innerHTML = `
-            <p><strong>خطة الدخول/الخروج:</strong></p>
-            <p>الدخول: ${formatPrice(item.plan?.entryLow)} - ${formatPrice(item.plan?.entryHigh)}</p>
-            <p>وقف الخسارة: ${formatPrice(item.plan?.stopLoss)}</p>
-            <p>الأهداف: ${targets.length ? targets.map(t => `T${t.level}: ${formatPrice(t.price)}`).join(" | ") : "—"}</p>
-          `;
-        }
         if (chart && chart.candles) renderChartFromCandles(chart.candles);
         updateStats(item, scoreData);
-        document.getElementById("status").innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل`;
         if (msg) msg.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
       } catch (e) {
         console.error(e);
@@ -292,25 +340,17 @@
       if (!listEl) return;
       listEl.innerHTML = `<p class="muted">جاري الفحص...</p>`;
       try {
-        const res = await fetch(`${WORKER_URL}/radar-feed?scope=market&limit=20`);
+        const res = await fetch(`${WORKER_URL}/radar-feed?scope=market&limit=30`);
         const data = await res.json();
-        const items = data.items || [];
-        if (!items.length) { listEl.innerHTML = `<p class="muted">لا توجد نتائج.</p>`; return; }
-        listEl.innerHTML = items.map(it => {
-          const sc = it.squeezeScore ?? 0;
-          const color = sc >= 75 ? "#34d399" : sc >= 55 ? "#fbbf24" : sc >= 35 ? "#60a5fa" : "#94a3b8";
-          return `<div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${color};">
-            <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${sc}/100 (${it.squeezeLabel || "—"})</div>
-            <div style="font-size:0.75rem; color:#94a3b8;">السعر: ${formatPrice(it.price)} | التغير: ${it.changePct ?? "—"}%</div>
-          </div>`;
-        }).join("");
-        listEl.querySelectorAll("[data-ticker]").forEach(el => el.addEventListener("click", () => loadTickerData(el.dataset.ticker)));
+        allRadarItems = data.items || [];
+        applyFilters();
       } catch (e) {
         listEl.innerHTML = `<p class="muted">فشل الفحص: ${e.message}</p>`;
       }
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+      renderFilters();
       document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         const input = document.getElementById("ticker");
@@ -323,7 +363,6 @@
         localStorage.setItem("watchList", "[]");
         renderWatchList();
         document.getElementById("analysisResults").innerHTML = "";
-        document.getElementById("filingsResults").innerHTML = "";
         if (chartInstance) { chartInstance.remove(); chartInstance = null; }
         document.getElementById("chartContainer").innerHTML = "";
       });
