@@ -3,13 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Small Cap Radar - مرصد الأسهم الأمريكية الصغيرة">
   <title>Small Cap Radar | مرصد الأسهم الصغيرة</title>
   <style>
     :root { --bg:#0b101b; --panel:#0f172a; --card:#131b2e; --text:#e5e7eb; --muted:#94a3b8; --border:rgba(148,163,184,0.18); --accent:#34d399; }
     * { box-sizing: border-box; }
     html, body { margin:0; padding:0; min-height:100%; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif; direction:rtl; }
-    .ltr-num { direction: ltr; unicode-bidi: isolate; }
     .topbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; padding:16px 20px; background:var(--panel); border-bottom:1px solid var(--border); }
     .brand h1 { margin:0; font-size:1.35rem; }
     .brand small { display:block; margin-top:4px; font-size:0.85rem; color:var(--muted); }
@@ -34,9 +32,7 @@
     .results p { margin:4px 0; font-size:0.9rem; }
     .results hr { margin:10px 0; border-color:#1e293b; }
     .notice { padding:10px 12px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(251,191,36,0.4); color:#fde68a; font-size:0.85rem; margin-bottom:12px; }
-    #chartContainer { height:350px; margin-top:16px; border-radius:8px; overflow:hidden; }
-    details summary { cursor:pointer; color:#60a5fa; }
-    ul { margin:6px 20px 0 0; padding:0; list-style:disc; }
+    #chartContainer { height:350px; margin-top:10px; border-radius:8px; overflow:hidden; }
     @media (max-width:960px) { .grid { grid-template-columns:1fr; } }
   </style>
 </head>
@@ -87,7 +83,7 @@
     <section class="grid">
       <article class="panel">
         <h2>تحليل السهم</h2>
-        <div id="chartContainer" style="height:350px; margin-top:10px; border-radius:8px; overflow:hidden;"></div>
+        <div id="chartContainer"></div>
         <div id="analysisResults" class="results"></div>
       </article>
       <article class="panel">
@@ -101,27 +97,8 @@
   <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     const WORKER_URL = "https://small-cap-radar-proxy.eem23770.workers.dev";
-    const QUOTE_URL = `${WORKER_URL}/quote`;
-    const CHART_URL = `${WORKER_URL}/chart`;
-    const RADAR_FEED_URL = `${WORKER_URL}/radar-feed`;
     let watchList = JSON.parse(localStorage.getItem("watchList") || "[]");
     let chartInstance = null;
-
-    async function fetchFullQuote(ticker, timeframe = "4h") {
-      const res = await fetch(`${QUOTE_URL}?symbol=${ticker}&timeframe=${timeframe}`);
-      if (!res.ok) throw new Error("فشل جلب البيانات");
-      return res.json();
-    }
-    async function fetchChart(ticker, range = "5d", interval = "15m") {
-      const res = await fetch(`${CHART_URL}?symbol=${ticker}&range=${range}&interval=${interval}`);
-      if (!res.ok) return null;
-      return res.json();
-    }
-    async function fetchRadarFeed(scope = "market", limit = 20) {
-      const res = await fetch(`${RADAR_FEED_URL}?scope=${scope}&limit=${limit}`);
-      if (!res.ok) throw new Error("فشل جلب الرادار");
-      return res.json();
-    }
 
     function formatNumber(num) {
       if (num === undefined || num === null) return "غير متوفر";
@@ -138,41 +115,28 @@
       if (!Number.isFinite(n)) return "—";
       return n < 1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
     }
-    function formatPct(val) {
-      const n = Number(val);
-      if (!Number.isFinite(n)) return "—";
-      return `${n.toFixed(2)}%`;
-    }
-
     function calcEMAArray(closes, period) {
       const result = [];
       if (closes.length < period) return result;
       const k = 2 / (period + 1);
       let ema = closes.slice(0, period).reduce((a, b) => a + b, 0) / period;
       result[period - 1] = ema;
-      for (let i = period; i < closes.length; i++) {
-        ema = closes[i] * k + ema * (1 - k);
-        result[i] = ema;
-      }
+      for (let i = period; i < closes.length; i++) { ema = closes[i] * k + ema * (1 - k); result[i] = ema; }
       return result;
     }
 
     function updateStats(quote, scoreData) {
-      const statEls = document.querySelectorAll(".stats .stat b");
-      if (statEls.length >= 4) {
-        if (quote && quote.price != null) {
-          const changePct = Number(quote.changePercent ?? quote.change ?? 0);
-          const color = changePct >= 0 ? "#22c55e" : "#ef4444";
-          const sign = changePct >= 0 ? "+" : "";
-          statEls[2].textContent = `${sign}${changePct.toFixed(2)}%`;
-          statEls[2].style.color = color;
-          statEls[3].textContent = formatPrice(quote.price);
-        }
-        if (scoreData) {
-          const scoreColor = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
-          statEls[1].textContent = `${scoreData.score}/100`;
-          statEls[1].style.color = scoreColor;
-        }
+      const els = document.querySelectorAll(".stats .stat b");
+      if (els.length < 4) return;
+      if (quote && quote.price != null) {
+        const pct = Number(quote.changePercent ?? 0);
+        els[2].textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+        els[2].style.color = pct >= 0 ? "#22c55e" : "#ef4444";
+        els[3].textContent = formatPrice(quote.price);
+      }
+      if (scoreData) {
+        els[1].textContent = `${scoreData.score}/100`;
+        els[1].style.color = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
       }
     }
 
@@ -181,34 +145,26 @@
       if (!container || !candles || !candles.length) return;
       if (chartInstance) { chartInstance.remove(); chartInstance = null; }
       container.innerHTML = "";
-      const chartCandles = candles.map(c => ({
-        time: c.t / 1000,
-        open: c.o,
-        high: c.h,
-        low: c.l,
-        close: c.c,
-      }));
+      const data = candles.map(c => ({ time: c.t / 1000, open: c.o, high: c.h, low: c.l, close: c.c }));
       chartInstance = LightweightCharts.createChart(container, {
         layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
         grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
         width: container.clientWidth, height: 350,
         timeScale: { borderColor: "#334155" }, rightPriceScale: { borderColor: "#334155" },
       });
-      const candleSeries = chartInstance.addCandlestickSeries({
+      const series = chartInstance.addCandlestickSeries({
         upColor: "#22c55e", downColor: "#ef4444",
         borderUpColor: "#22c55e", borderDownColor: "#ef4444",
         wickUpColor: "#22c55e", wickDownColor: "#ef4444",
       });
-      candleSeries.setData(chartCandles);
+      series.setData(data);
       if (candles.length >= 20) {
         const closes = candles.map(c => c.c);
-        const ema20Arr = calcEMAArray(closes, 20);
-        const ema20Line = chartInstance.addLineSeries({ color: "#60a5fa", lineWidth: 1 });
-        const data = [];
-        for (let i = 0; i < candles.length; i++) {
-          if (ema20Arr[i] != null) data.push({ time: candles[i].t / 1000, value: ema20Arr[i] });
-        }
-        ema20Line.setData(data);
+        const ema = calcEMAArray(closes, 20);
+        const line = chartInstance.addLineSeries({ color: "#60a5fa", lineWidth: 1 });
+        const d = [];
+        for (let i = 0; i < candles.length; i++) if (ema[i] != null) d.push({ time: candles[i].t / 1000, value: ema[i] });
+        line.setData(d);
       }
       chartInstance.timeScale().fitContent();
     }
@@ -217,84 +173,77 @@
       const listEl = document.getElementById("watchList");
       const countEl = document.getElementById("watchCount");
       if (!listEl) return;
-      if (watchList.length === 0) {
-        listEl.innerHTML = "لم تضف أي سهم حتى الآن.";
-        listEl.style.color = "#94a3b8";
-      } else {
+      if (!watchList.length) { listEl.innerHTML = "لم تضف أي سهم حتى الآن."; listEl.style.color = "#94a3b8"; }
+      else {
         listEl.style.color = "";
         listEl.innerHTML = watchList.map(t => `<span class="chip" data-ticker="${t}">${t}</span>`).join("");
-        listEl.querySelectorAll(".chip").forEach(chip => {
-          chip.addEventListener("click", async () => await loadTickerData(chip.getAttribute("data-ticker")));
-        });
+        listEl.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => loadTickerData(c.dataset.ticker)));
       }
       if (countEl) countEl.textContent = watchList.length;
     }
 
     async function loadTickerData(ticker) {
-      const msgEl = document.getElementById("searchMessage");
+      const msg = document.getElementById("searchMessage");
       try {
-        if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
+        if (msg) msg.textContent = `جاري جلب ${ticker}...`;
         localStorage.setItem("lastTicker", ticker);
-        const item = await fetchFullQuote(ticker, "4h");
-        let chartData = null;
-        try { chartData = await fetchChart(ticker, "5d", "15m"); } catch (e) {}
-        const scoreData = {
-          score: item.squeezeScore ?? 0,
-          rating: item.squeezeLabel || item.pivotGrade || "—",
-          details: []
-        };
-        const analysisEl = document.getElementById("analysisResults");
-        if (analysisEl) {
-          const mcap = item.marketCap ?? item.mcap ?? 0;
-          const mcapFormatted = mcap > 0 ? formatNumber(mcap < 100000 ? mcap * 1e6 : mcap) : "—";
-          const priceColor = (item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444";
-          const scoreColor = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
-          analysisEl.innerHTML = `
+        const resQ = await fetch(`${WORKER_URL}/quote?symbol=${ticker}&timeframe=4h`);
+        const item = await resQ.json();
+        let chart = null;
+        try {
+          const resC = await fetch(`${WORKER_URL}/chart?symbol=${ticker}&range=5d&interval=15m`);
+          chart = await resC.json();
+        } catch {}
+        const score = item.squeezeScore ?? 0;
+        const rating = item.squeezeLabel || item.pivotGrade || "—";
+        const scoreData = { score, rating };
+        const aEl = document.getElementById("analysisResults");
+        if (aEl) {
+          const mcap = item.marketCap ?? 0;
+          const mcapF = mcap > 0 ? formatNumber(mcap < 100000 ? mcap * 1e6 : mcap) : "—";
+          aEl.innerHTML = `
             <p><strong>الرمز:</strong> ${item.ticker || ticker}</p>
             <p><strong>السعر:</strong> ${formatPrice(item.price)}</p>
-            <p><strong>التغير:</strong> <span style="color:${priceColor};">${item.changePct ?? "—"}%</span></p>
+            <p><strong>التغير:</strong> ${item.changePct ?? "—"}%</p>
             <p><strong>RVOL:</strong> ${item.rvol ?? "—"}x</p>
             <p><strong>AVWAP:</strong> ${item.avwapDistPct ?? "—"}%</p>
-            <p><strong>Market Cap:</strong> ${mcapFormatted}</p>
+            <p><strong>Market Cap:</strong> ${mcapF}</p>
             <p><strong>Short Interest:</strong> ${item.shortInterestPct != null ? item.shortInterestPct + "%" : "—"}</p>
             <p><strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"}</p>
             <p><strong>Float:</strong> ${formatNumber(item.floatShares)}</p>
             <p><strong>13F:</strong> ${item.f13Signal || "NONE"}</p>
             <hr>
-            <p style="font-size:1.1rem;"><strong>تقييم الجاهزية:</strong> <span style="color:${scoreColor}; font-weight:bold;">${scoreData.score}/100</span></p>
-            <p><strong>التصنيف:</strong> ${scoreData.rating}</p>
+            <p><strong>تقييم الجاهزية:</strong> ${score}/100</p>
+            <p><strong>التصنيف:</strong> ${rating}</p>
           `;
         }
-        const filingsEl = document.getElementById("filingsResults");
-        if (filingsEl) {
+        const fEl = document.getElementById("filingsResults");
+        if (fEl) {
           const targets = Array.isArray(item.targets) ? item.targets : [];
-          filingsEl.innerHTML = `
+          fEl.innerHTML = `
             <p><strong>خطة الدخول/الخروج:</strong></p>
             <p>الدخول: ${formatPrice(item.plan?.entryLow)} - ${formatPrice(item.plan?.entryHigh)}</p>
             <p>وقف الخسارة: ${formatPrice(item.plan?.stopLoss)}</p>
             <p>الأهداف: ${targets.length ? targets.map(t => `T${t.level}: ${formatPrice(t.price)}`).join(" | ") : "—"}</p>
           `;
         }
-        if (chartData && chartData.candles) renderChartFromCandles(chartData.candles);
+        if (chart && chart.candles) renderChartFromCandles(chart.candles);
         updateStats({ price: item.price, changePercent: item.changePct }, scoreData);
-        setConnectedStatus();
-        if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
-      } catch (err) {
-        console.error(err);
-        if (msgEl) msgEl.textContent = "حدث خطأ أثناء جلب البيانات.";
+        document.getElementById("status").innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل`;
+        if (msg) msg.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
+      } catch (e) {
+        console.error(e);
+        if (msg) msg.textContent = "حدث خطأ.";
       }
     }
 
     async function addTicker(ticker) {
-      const msgEl = document.getElementById("searchMessage");
-      if (!ticker) { if (msgEl) msgEl.textContent = "أدخل رمز السهم أولاً."; return; }
-      if (watchList.includes(ticker)) {
-        if (msgEl) msgEl.textContent = "الرمز موجود مسبقاً...";
-        await loadTickerData(ticker); return;
+      if (!ticker) return;
+      if (!watchList.includes(ticker)) {
+        watchList.push(ticker);
+        localStorage.setItem("watchList", JSON.stringify(watchList));
+        renderWatchList();
       }
-      watchList.push(ticker);
-      localStorage.setItem("watchList", JSON.stringify(watchList));
-      renderWatchList();
       await loadTickerData(ticker);
     }
 
@@ -303,65 +252,46 @@
       if (!listEl) return;
       listEl.innerHTML = `<p class="muted">جاري الفحص...</p>`;
       try {
-        const data = await fetchRadarFeed("market", 20);
+        const res = await fetch(`${WORKER_URL}/radar-feed?scope=market&limit=20`);
+        const data = await res.json();
         const items = data.items || [];
         if (!items.length) { listEl.innerHTML = `<p class="muted">لا توجد نتائج.</p>`; return; }
         listEl.innerHTML = items.map(it => {
-          const score = it.squeezeScore ?? 0;
-          const color = score >= 75 ? "#34d399" : score >= 55 ? "#fbbf24" : score >= 35 ? "#60a5fa" : "#94a3b8";
-          return `
-            <div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${color};">
-              <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${score}/100 (${it.squeezeLabel || "—"})</div>
-              <div style="font-size:0.75rem; color:#94a3b8;">السعر: ${formatPrice(it.price)} | التغير: ${it.changePct ?? "—"}%</div>
-            </div>
-          `;
+          const sc = it.squeezeScore ?? 0;
+          const color = sc >= 75 ? "#34d399" : sc >= 55 ? "#fbbf24" : sc >= 35 ? "#60a5fa" : "#94a3b8";
+          return `<div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${color};">
+            <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${sc}/100 (${it.squeezeLabel || "—"})</div>
+            <div style="font-size:0.75rem; color:#94a3b8;">السعر: ${formatPrice(it.price)} | التغير: ${it.changePct ?? "—"}%</div>
+          </div>`;
         }).join("");
-        listEl.querySelectorAll('[data-ticker]').forEach(el => {
-          el.addEventListener("click", () => loadTickerData(el.getAttribute("data-ticker")));
-        });
-      } catch (err) {
-        listEl.innerHTML = `<p class="muted">فشل الفحص: ${err.message}</p>`;
+        listEl.querySelectorAll("[data-ticker]").forEach(el => el.addEventListener("click", () => loadTickerData(el.dataset.ticker)));
+      } catch (e) {
+        listEl.innerHTML = `<p class="muted">فشل الفحص: ${e.message}</p>`;
       }
-    }
-
-    function setConnectedStatus() {
-      const statusEl = document.getElementById("status");
-      if (statusEl) statusEl.innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل`;
     }
 
     document.addEventListener("DOMContentLoaded", () => {
-      const form = document.getElementById("searchForm");
-      const input = document.getElementById("ticker");
-      if (form && input) {
-        form.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const ticker = input.value.trim().toUpperCase();
-          await addTicker(ticker);
-          input.value = "";
-        });
-      }
-      const clearBtn = document.getElementById("clearList");
-      if (clearBtn) {
-        clearBtn.addEventListener("click", () => {
-          watchList = [];
-          localStorage.setItem("watchList", "[]");
-          renderWatchList();
-          document.getElementById("analysisResults").innerHTML = "";
-          document.getElementById("filingsResults").innerHTML = "";
-          if (chartInstance) { chartInstance.remove(); chartInstance = null; }
-          const chartContainer = document.getElementById("chartContainer");
-          if (chartContainer) chartContainer.innerHTML = "";
-        });
-      }
-      const refreshBtn = document.getElementById("refreshBtn");
-      if (refreshBtn) {
-        refreshBtn.addEventListener("click", () => {
-          const lastTicker = localStorage.getItem("lastTicker");
-          if (lastTicker) loadTickerData(lastTicker);
-        });
-      }
-      const scanBtn = document.getElementById("scanBtn");
-      if (scanBtn) scanBtn.addEventListener("click", scanAutoRadar);
+      document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const input = document.getElementById("ticker");
+        const t = input.value.trim().toUpperCase();
+        await addTicker(t);
+        input.value = "";
+      });
+      document.getElementById("clearList")?.addEventListener("click", () => {
+        watchList = [];
+        localStorage.setItem("watchList", "[]");
+        renderWatchList();
+        document.getElementById("analysisResults").innerHTML = "";
+        document.getElementById("filingsResults").innerHTML = "";
+        if (chartInstance) { chartInstance.remove(); chartInstance = null; }
+        document.getElementById("chartContainer").innerHTML = "";
+      });
+      document.getElementById("refreshBtn")?.addEventListener("click", () => {
+        const last = localStorage.getItem("lastTicker");
+        if (last) loadTickerData(last);
+      });
+      document.getElementById("scanBtn")?.addEventListener("click", scanAutoRadar);
       renderWatchList();
     });
   </script>
