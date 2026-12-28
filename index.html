@@ -34,6 +34,10 @@
     .results { margin-top:14px; }
     .results p { margin:4px 0; font-size:0.9rem; }
     .results hr { margin:10px 0; border-color:#1e293b; }
+    .results ul { margin:6px 20px 0 0; padding:0; list-style:disc; font-size:0.88rem; }
+    .results li { margin-bottom:4px; }
+    .results a { color:#60a5fa; text-decoration:none; }
+    .results a:hover { text-decoration:underline; }
     .notice { padding:10px 12px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(251,191,36,0.4); color:#fde68a; font-size:0.85rem; margin-bottom:12px; }
     .warn { padding:8px 12px; border-radius:8px; background:rgba(239,68,68,0.15); border:1px solid rgba(248,113,113,0.4); color:#fecaca; font-size:0.85rem; margin:8px 0; }
     .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:0.78rem; font-weight:700; }
@@ -275,13 +279,40 @@
       try {
         if (msg) msg.textContent = `جاري جلب ${ticker}...`;
         localStorage.setItem("lastTicker", ticker);
-        const resQ = await fetch(`${WORKER_URL}/quote?symbol=${ticker}&timeframe=4h`);
-        const item = await resQ.json();
-        let chart = null;
+
+        const [quoteRes, chartRes, newsRes, shortRes] = await Promise.all([
+          fetch(`${WORKER_URL}/quote?symbol=${ticker}&timeframe=4h`).catch(() => null),
+          fetch(`${WORKER_URL}/chart?symbol=${ticker}&range=5d&interval=15m`).catch(() => null),
+          fetch(`${WORKER_URL}/finnhub-news?symbol=${ticker}`).catch(() => null),
+          fetch(`${WORKER_URL}/xoomar-short?symbol=${ticker}`).catch(() => null),
+        ]);
+
+        const item = quoteRes ? await quoteRes.json() : {};
+        const chart = chartRes ? await chartRes.json() : null;
+        const news = newsRes ? await newsRes.json() : [];
+        const shortData = shortRes ? await shortRes.json() : null;
+
+        let filings = null;
         try {
-          const resC = await fetch(`${WORKER_URL}/chart?symbol=${ticker}&range=5d&interval=15m`);
-          chart = await resC.json();
-        } catch {}
+          const cikRes = await fetch(`${WORKER_URL}?path=/files/company_tickers.json`);
+          const cikData = await cikRes.json();
+          let cik = null;
+          for (const key in cikData) {
+            if (cikData[key].ticker.toUpperCase() === ticker.toUpperCase()) {
+              cik = String(cikData[key].cik_str).padStart(10, "0");
+              break;
+            }
+          }
+          if (cik) {
+            const subRes = await fetch(`${WORKER_URL}?path=/submissions/CIK${cik}.json`);
+            filings = await subRes.json();
+          }
+        } catch (e) {}
+
+        const shortRow = shortData?.data?.[0] || {};
+        const shortPercent = item.shortInterestPct ?? shortRow.shortInterestPct ?? null;
+        const daysToCover = item.daysToCover ?? shortRow.daysToCover ?? null;
+
         const score = item.squeezeScore ?? 0;
         const rating = item.squeezeLabel || item.pivotGrade || "—";
         const scoreData = { score, rating };
@@ -306,8 +337,8 @@
             <p><strong>السعر:</strong> ${formatPrice(item.price)} | <strong>التغير:</strong> <span style="color:${(item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444"};">${item.changePct ?? "—"}%</span></p>
             <p><strong>RVOL:</strong> ${item.rvol ?? "—"}x | <strong>AVWAP:</strong> ${item.avwapDistPct ?? "—"}%</p>
             <p><strong>Market Cap:</strong> ${mcapF} | <strong>Float:</strong> ${formatNumber(item.floatShares)}</p>
-            <p><strong>Short Interest:</strong> ${item.shortInterestPct != null ? item.shortInterestPct + "%" : "—"} | <strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"}</p>
-            <p><strong>13F:</strong> ${item.f13Signal || "NONE"}</p>
+            <p><strong>Short Interest:</strong> ${shortPercent != null ? shortPercent + "%" : "—"} | <strong>Days to Cover:</strong> ${daysToCover ?? "—"}</p>
+            <p><strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"} | <strong>13F:</strong> ${item.f13Signal || "NONE"}</p>
             ${item.hasDilutionRisk ? `<div class="warn">⚠️ خطر تخفيف: ${item.dilutionSeverity || ""} ${(item.filingFlags || []).join(", ")}</div>` : ""}
             <hr>
             <p style="font-size:1.1rem;"><strong>تقييم الجاهزية:</strong> <span style="color:${score >= 80 ? "#22c55e" : score >= 65 ? "#eab308" : score >= 45 ? "#f97316" : "#ef4444"}; font-weight:bold;">${score}/100</span></p>
@@ -316,6 +347,37 @@
             ${targetsHtml}
           `;
         }
+
+        const fEl = document.getElementById("filingsResults");
+        if (fEl) {
+          let filingsHtml = "";
+          if (filings?.filings?.recent?.form) {
+            const importantForms = ["10-K", "10-Q", "8-K", "424B5", "S-1", "S-3"];
+            const filtered = [];
+            for (let i = 0; i < filings.filings.recent.form.length; i++) {
+              if (importantForms.includes(filings.filings.recent.form[i])) {
+                filtered.push({ form: filings.filings.recent.form[i], date: filings.filings.recent.filingDate[i] });
+                if (filtered.length >= 5) break;
+              }
+            }
+            if (filtered.length) {
+              filingsHtml = `<p><strong>آخر 5 إفصاحات:</strong></p><ul>${filtered.map(f => `<li dir="ltr" style="text-align:right;"><strong>${f.form}</strong> — ${f.date}</li>`).join("")}</ul>`;
+            } else {
+              filingsHtml = `<p>لا توجد إفصاحات حديثة.</p>`;
+            }
+          } else {
+            filingsHtml = `<p>لا توجد بيانات إفصاحات متاحة.</p>`;
+          }
+
+          let newsHtml = "";
+          if (Array.isArray(news) && news.length > 0) {
+            const newsItems = news.slice(0, 5).map(n => `<li><a href="${n.url}" target="_blank">${n.headline}</a></li>`).join("");
+            newsHtml = `<hr><p><strong>آخر الأخبار:</strong></p><ul>${newsItems}</ul>`;
+          }
+
+          fEl.innerHTML = filingsHtml + newsHtml;
+        }
+
         if (chart && chart.candles) renderChartFromCandles(chart.candles);
         updateStats(item, scoreData);
         if (msg) msg.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
