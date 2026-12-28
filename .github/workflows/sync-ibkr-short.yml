@@ -3,37 +3,126 @@ name: Sync IBKR Short Data
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/30 * * * *"
+    # كل 30 دقيقة خلال ساعات السوق الأمريكية (14:30-21:00 UTC) أيام العمل
+    - cron: "*/30 14-21 * * 1-5"
+    # تحديث واحد قبل الافتتاح (12:00 UTC) أيام العمل
+    - cron: "0 12 * * 1-5"
+    # تحديث واحد بعد الإغلاق (22:00 UTC) أيام العمل
+    - cron: "0 22 * * 1-5"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   sync-short:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check IBKR source endpoint
+      - name: Validate secrets
+        env:
+          IBKR_SHORT_URL: ${{ secrets.IBKR_SHORT_URL }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+        run: |
+          missing=0
+          for v in IBKR_SHORT_URL CF_ACCOUNT_ID CF_API_TOKEN CF_KV_NAMESPACE_ID; do
+            if [ -z "${!v}" ]; then echo "::error::Missing secret: $v"; missing=1; fi
+          done
+          if [ "$missing" = "1" ]; then exit 1; fi
+          echo "All required secrets are set."
+
+      - name: Fetch IBKR short data (with retry)
         env:
           IBKR_SHORT_URL: ${{ secrets.IBKR_SHORT_URL }}
         run: |
-          if [ -z "$IBKR_SHORT_URL" ]; then
-            echo "IBKR_SHORT_URL secret is not set; skipping remote fetch."
-            exit 0
-          fi
-          curl -fsSL "$IBKR_SHORT_URL" -o /tmp/ibkr_short.json
-          ls -lh /tmp/ibkr_short.json
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt..."
+            if curl -fsSL --max-time 60 "$IBKR_SHORT_URL" -o /tmp/ibkr_short.json; then
+              echo "Fetched successfully."
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "::error::Failed to fetch IBKR data after 3 attempts."
+              exit 1
+            fi
+            sleep 10
+          done
 
-      - name: Commit changes if any
+      - name: Validate JSON
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -n "$(git status --porcelain)" ]; then
-            git add -A
-            git commit -m "chore: sync IBKR short data"
-            git push
-          else
-            echo "No changes to commit."
+          if ! python3 -c "import json,sys; json.load(open('/tmp/ibkr_short.json'))" 2>/dev/null; then
+            echo "::error::IBKR response is not valid JSON."
+            head -c 500 /tmp/ibkr_short.json
+            exit 1
+          fi
+          echo "JSON is valid. Size: $(wc -c < /tmp/ibkr_short.json) bytes"
+
+      - name: Normalize IBKR data
+        run: |
+          python3 << 'EOF'
+          import json
+          raw = json.load(open('/tmp/ibkr_short.json'))
+          # يدعم عدة أشكال محتملة: list of dicts، أو dict فيه data
+          rows = raw if isinstance(raw, list) else raw.get('data') or raw.get('rows') or []
+          out = {}
+          for r in rows:
+              sym = str(r.get('symbol') or r.get('ticker') or '').upper().strip()
+              if not sym: continue
+              out[sym] = {
+                  "feeRatePct": r.get('feeRate') or r.get('fee_rate') or r.get('ctb') or None,
+                  "availableShares": r.get('availableShares') or r.get('available_shares') or r.get('shares') or None,
+                  "shortInterestPct": r.get('shortInterestPct') or r.get('short_interest_pct') or None,
+                  "syncedAt": __import__('datetime').datetime.utcnow().isoformat() + 'Z',
+              }
+          json.dump(out, open('/tmp/ibkr_normalized.json', 'w'))
+          print(f"Normalized {len(out)} symbols.")
+          EOF
+
+      - name: Push to Cloudflare KV
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+        run: |
+          CF_API="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${CF_KV_NAMESPACE_ID}"
+          # 1) ارفع القائمة الكاملة
+          RESP=$(curl -s -X PUT "${CF_API}/values/ibkr:short:LIST" \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/ibkr_normalized.json)
+          echo "KV LIST response: $RESP"
+          # 2) ارفع لكل رمز بشكل فردي (للقراءة السريعة في الـ Worker)
+          python3 << 'EOF'
+          import json, os, urllib.request
+          account = os.environ["CF_ACCOUNT_ID"]
+          token = os.environ["CF_API_TOKEN"]
+          ns = os.environ["CF_KV_NAMESPACE_ID"]
+          base = f"https://api.cloudflare.com/client/v4/accounts/{account}/storage/kv/namespaces/{ns}/values"
+          data = json.load(open('/tmp/ibkr_normalized.json'))
+          for sym, payload in list(data.items())[:500]:  # حد 500 لتجنب timeout
+              url = f"{base}/ibkr:short:{sym}"
+              req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                           headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                                           method="PUT")
+              try:
+                  urllib.request.urlopen(req, timeout=15)
+              except Exception as e:
+                  print(f"WARN {sym}: {e}")
+          print("Per-symbol push done.")
+          EOF
+
+      - name: Notify Telegram on failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -H "Content-Type: application/json" \
+              -d "{\"chat_id\":\"${TELEGRAM_CHAT_ID}\",\"text\":\"⚠️ IBKR sync failed. Check GitHub Actions.\"}"
           fi
