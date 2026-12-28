@@ -32,7 +32,16 @@
     .results p { margin:4px 0; font-size:0.9rem; }
     .results hr { margin:10px 0; border-color:#1e293b; }
     .notice { padding:10px 12px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(251,191,36,0.4); color:#fde68a; font-size:0.85rem; margin-bottom:12px; }
+    .warn { padding:8px 12px; border-radius:8px; background:rgba(239,68,68,0.15); border:1px solid rgba(248,113,113,0.4); color:#fecaca; font-size:0.85rem; margin:8px 0; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:0.78rem; font-weight:700; }
+    .badge-ok { background:rgba(16,185,129,0.2); color:#34d399; }
+    .badge-warn { background:rgba(245,158,11,0.2); color:#fbbf24; }
+    .badge-danger { background:rgba(239,68,68,0.2); color:#f87171; }
+    .badge-info { background:rgba(59,130,246,0.2); color:#60a5fa; }
+    .targets { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-top:8px; }
+    .target-box { background:rgba(255,255,255,0.04); border:1px solid var(--border); border-radius:8px; padding:8px; font-size:0.82rem; }
     #chartContainer { height:350px; margin-top:10px; border-radius:8px; overflow:hidden; }
+    details summary { cursor:pointer; color:#60a5fa; }
     @media (max-width:960px) { .grid { grid-template-columns:1fr; } }
   </style>
 </head>
@@ -64,9 +73,9 @@
 
     <section class="stats">
       <article class="stat"><span>الأسهم المطابقة</span><b id="watchCount">0</b><small>قائمة المتابعة الحالية</small></article>
-      <article class="stat"><span>مرشحو الارتكاز</span><b id="squeezeScore">—</b><small>درجة جاهزية آخر سهم</small></article>
-      <article class="stat"><span>فرص المضاربة اللحظية</span><b>—</b><small>بانتظار بيانات لحظية</small></article>
-      <article class="stat"><span>آخر تحديث للسوق</span><b>—</b><small>لا توجد بيانات سوق متصلة</small></article>
+      <article class="stat"><span>مرشحو الارتكاز</span><b id="squeezeScore">—</b><small id="squeezeLabel">درجة جاهزية آخر سهم</small></article>
+      <article class="stat"><span>فرص المضاربة اللحظية</span><b id="intradayOpportunity">—</b><small>RVOL + التغير</small></article>
+      <article class="stat"><span>آخر تحديث للسوق</span><b id="lastPrice">—</b><small id="lastUpdateTime">لا توجد بيانات سوق متصلة</small></article>
     </section>
 
     <section class="panel">
@@ -125,18 +134,29 @@
       return result;
     }
 
-    function updateStats(quote, scoreData) {
+    function updateStats(item, scoreData) {
       const els = document.querySelectorAll(".stats .stat b");
       if (els.length < 4) return;
-      if (quote && quote.price != null) {
-        const pct = Number(quote.changePercent ?? 0);
-        els[2].textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
-        els[2].style.color = pct >= 0 ? "#22c55e" : "#ef4444";
-        els[3].textContent = formatPrice(quote.price);
-      }
+      // 1) مرشحو الارتكاز
       if (scoreData) {
         els[1].textContent = `${scoreData.score}/100`;
-        els[1].style.color = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
+        const scoreColor = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
+        els[1].style.color = scoreColor;
+        const labelEl = document.getElementById("squeezeLabel");
+        if (labelEl) labelEl.textContent = scoreData.rating || "—";
+      }
+      // 2) فرص المضاربة اللحظية = RVOL + التغير
+      if (item) {
+        const rvol = item.rvol != null ? Number(item.rvol).toFixed(2) + "x" : "—";
+        const pct = item.changePct != null ? Number(item.changePct).toFixed(2) + "%" : "—";
+        els[2].textContent = `${rvol} | ${pct}`;
+        els[2].style.color = (item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444";
+      }
+      // 3) آخر تحديث للسوق
+      if (item && item.price != null) {
+        els[3].textContent = formatPrice(item.price);
+        const timeEl = document.getElementById("lastUpdateTime");
+        if (timeEl) timeEl.textContent = "آخر تحديث: " + new Date().toLocaleTimeString("ar-SA");
       }
     }
 
@@ -182,6 +202,14 @@
       if (countEl) countEl.textContent = watchList.length;
     }
 
+    function getBadgeClass(label) {
+      if (!label) return "badge-info";
+      if (label.includes("محظور")) return "badge-danger";
+      if (label.includes("ممتد") || label.includes("ناقص") || label.includes("تهدئة")) return "badge-warn";
+      if (label.includes("قوي") || label.includes("ارتكاز")) return "badge-ok";
+      return "badge-info";
+    }
+
     async function loadTickerData(ticker) {
       const msg = document.getElementById("searchMessage");
       try {
@@ -197,24 +225,36 @@
         const score = item.squeezeScore ?? 0;
         const rating = item.squeezeLabel || item.pivotGrade || "—";
         const scoreData = { score, rating };
+
+        // عرض التحليل
         const aEl = document.getElementById("analysisResults");
         if (aEl) {
           const mcap = item.marketCap ?? 0;
           const mcapF = mcap > 0 ? formatNumber(mcap < 100000 ? mcap * 1e6 : mcap) : "—";
+          const targets = Array.isArray(item.targets) ? item.targets : [];
+          const targetsHtml = targets.length ? `
+            <div class="targets">
+              ${targets.map(t => {
+                const ups = typeof t.upsidePct === "number" ? ` (${t.upsidePct >= 0 ? "+" : ""}${t.upsidePct}%)` : "";
+                const rr = typeof t.rr === "number" ? ` | R:R ${t.rr}` : "";
+                return `<div class="target-box"><strong>T${t.level}</strong><br>${formatPrice(t.price)}${ups}${rr}<br><small>(${t.scaleOutPct ?? 0}% جني)</small></div>`;
+              }).join("")}
+            </div>
+          ` : "";
+          const badCls = getBadgeClass(rating);
           aEl.innerHTML = `
-            <p><strong>الرمز:</strong> ${item.ticker || ticker}</p>
-            <p><strong>السعر:</strong> ${formatPrice(item.price)}</p>
-            <p><strong>التغير:</strong> ${item.changePct ?? "—"}%</p>
-            <p><strong>RVOL:</strong> ${item.rvol ?? "—"}x</p>
-            <p><strong>AVWAP:</strong> ${item.avwapDistPct ?? "—"}%</p>
-            <p><strong>Market Cap:</strong> ${mcapF}</p>
-            <p><strong>Short Interest:</strong> ${item.shortInterestPct != null ? item.shortInterestPct + "%" : "—"}</p>
-            <p><strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"}</p>
-            <p><strong>Float:</strong> ${formatNumber(item.floatShares)}</p>
+            <p><strong>الرمز:</strong> ${item.ticker || ticker} <span class="badge ${badCls}">${rating}</span></p>
+            <p><strong>السعر:</strong> ${formatPrice(item.price)} | <strong>التغير:</strong> <span style="color:${(item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444"};">${item.changePct ?? "—"}%</span></p>
+            <p><strong>RVOL:</strong> ${item.rvol ?? "—"}x | <strong>AVWAP:</strong> ${item.avwapDistPct ?? "—"}%</p>
+            <p><strong>Market Cap:</strong> ${mcapF} | <strong>Float:</strong> ${formatNumber(item.floatShares)}</p>
+            <p><strong>Short Interest:</strong> ${item.shortInterestPct != null ? item.shortInterestPct + "%" : "—"} | <strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"}</p>
             <p><strong>13F:</strong> ${item.f13Signal || "NONE"}</p>
+            ${item.hasDilutionRisk ? `<div class="warn">⚠️ خطر تخفيف: ${item.dilutionSeverity || ""} ${(item.filingFlags || []).join(", ")}</div>` : ""}
             <hr>
-            <p><strong>تقييم الجاهزية:</strong> ${score}/100</p>
+            <p style="font-size:1.1rem;"><strong>تقييم الجاهزية:</strong> <span style="color:${score >= 80 ? "#22c55e" : score >= 65 ? "#eab308" : score >= 45 ? "#f97316" : "#ef4444"}; font-weight:bold;">${score}/100</span></p>
             <p><strong>التصنيف:</strong> ${rating}</p>
+            <p><strong>خطة الدخول:</strong> ${formatPrice(item.plan?.entryLow)} - ${formatPrice(item.plan?.entryHigh)} | <strong>وقف:</strong> ${formatPrice(item.plan?.stopLoss)}</p>
+            ${targetsHtml}
           `;
         }
         const fEl = document.getElementById("filingsResults");
@@ -228,7 +268,7 @@
           `;
         }
         if (chart && chart.candles) renderChartFromCandles(chart.candles);
-        updateStats({ price: item.price, changePercent: item.changePct }, scoreData);
+        updateStats(item, scoreData);
         document.getElementById("status").innerHTML = `<i style="background:#22c55e; display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px;"></i> متصل`;
         if (msg) msg.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
       } catch (e) {
