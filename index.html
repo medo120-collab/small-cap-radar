@@ -7,13 +7,9 @@
     <title>Small Cap Radar — رادار الارتكاز والسكويز (4H + 13F)</title>
     <style>
       :root {
-        --bg: #0b101b;
-        --panel: #0f172a;
-        --card: #131b2e;
-        --text: #e5e7eb;
-        --muted: #94a3b8;
-        --border: rgba(148, 163, 184, 0.18);
-        --accent: #34d399;
+        --bg: #0b101b; --panel: #0f172a; --card: #131b2e;
+        --text: #e5e7eb; --muted: #94a3b8;
+        --border: rgba(148, 163, 184, 0.18); --accent: #34d399;
       }
       * { box-sizing: border-box; }
       html, body {
@@ -424,7 +420,7 @@
           </div>
         `;
       }
-      function aggregateTo4H(rawCandles) {
+            function aggregateTo4H(rawCandles) {
         const out = [];
         for (let i = 0; i < rawCandles.length; i += 4) {
           const chunk = rawCandles.slice(i, i + 4);
@@ -572,8 +568,6 @@
         };
         canvas.onmouseleave = () => { if (chartHoverIndex !== null) { chartHoverIndex = null; drawStockChart(item); } };
       }
-
-      // ====== دوال التقييم والخطة المحسّنة ======
       function evaluatePivotTools(item) {
         const price = Number(item?.price ?? 0);
         const vwap = Number(item?.vwap ?? item?.avwap ?? 0);
@@ -587,58 +581,72 @@
         const confirmedCount = [aboveVwap, aboveEma20, aboveEma50, strongRvol].filter(Boolean).length;
         return { aboveVwap, aboveEma20, aboveEma50, strongRvol, confirmedCount, totalTools: 4, toolsConfirmed: confirmedCount >= 3 };
       }
-
+      function calcAccumulationScore(item) {
+        let score = 0; const details = [];
+        const priceRangePct = numOrNull(item?.priceRange10dPct);
+        if (priceRangePct !== null && priceRangePct <= 18) { score += 2; details.push(`تماسك السعر (${priceRangePct.toFixed(1)}%): +2`); }
+        const obvSlope = numOrNull(item?.obvSlope);
+        if (obvSlope !== null && obvSlope > 0) { score += 3; details.push("OBV صاعد: +3"); }
+        const volRatio = numOrNull(item?.greenRedVolRatio);
+        if (volRatio !== null && volRatio >= 1.25) { score += 2; details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): +2`); }
+        else if (volRatio !== null && volRatio >= 1.0) { score += 1; details.push(`الحجم الأخضر/الأحمر (${volRatio.toFixed(2)}x): +1`); }
+        if (item?.darkPoolActivity) { score += 2; details.push("نشاط خارج البورصة: +2"); }
+        if (!item?.hasDilutionRisk) { score += 1; details.push("لا يوجد تخفيف حديث: +1"); }
+        return { score, details };
+      }
+      function calcCatalystScore(item) {
+        let score = 0; const details = [];
+        const hasRecent8K = Boolean(item?.hasRecent8K);
+        if (hasRecent8K) { score += 5; details.push("8-K حديث: +5"); }
+        if (item?.hasPositiveNews) { score += 3; details.push("أخبار إيجابية: +3"); }
+        if (!item?.reverseSplitRisk) { score += 2; details.push("لا تقسيم عكسي حديث: +2"); }
+        return { score, details };
+      }
       function calculateSqueezeScore(item) {
         let score = 0;
         const riskFlags = [];
         const breakdown = {};
-
         const si = Number(item.shortInterestPct ?? 0);
-        if (si >= 30) { score += 25; breakdown.short = 25; }
-        else if (si >= 20) { score += 20; breakdown.short = 20; }
-        else if (si >= 15) { score += 15; breakdown.short = 15; }
-        else if (si >= 10) { score += 10; breakdown.short = 10; }
-        else if (si >= 5) { score += 5; breakdown.short = 5; }
+        if (si >= 20) { score += 15; breakdown.short = 15; }
+        else if (si >= 15) { score += 12; breakdown.short = 12; }
+        else if (si >= 10) { score += 8; breakdown.short = 8; }
+        else if (si >= 5) { score += 4; breakdown.short = 4; }
         else { breakdown.short = 0; }
-
         const dtc = Number(item.daysToCover ?? 0);
-        if (dtc >= 10) { score += 15; breakdown.dtc = 15; }
-        else if (dtc >= 5) { score += 12; breakdown.dtc = 12; }
-        else if (dtc >= 3) { score += 8; breakdown.dtc = 8; }
+        if (dtc >= 5) { score += 10; breakdown.dtc = 10; }
+        else if (dtc >= 3) { score += 7; breakdown.dtc = 7; }
         else if (dtc >= 1.5) { score += 4; breakdown.dtc = 4; }
         else { breakdown.dtc = 0; }
-
-        const ctb = Number(item.ctbPct ?? 0);
-        if (ctb >= 100) { score += 10; breakdown.ctb = 10; }
-        else if (ctb >= 50) { score += 7; breakdown.ctb = 7; }
-        else if (ctb >= 20) { score += 4; breakdown.ctb = 4; }
-        else if (ctb > 0) { score += 2; breakdown.ctb = 2; }
-        else { breakdown.ctb = 0; }
-
         const rvol = Number(item.rvol ?? 0);
-        if (rvol >= 5) { score += 20; breakdown.rvol = 20; }
-        else if (rvol >= 3) { score += 16; breakdown.rvol = 16; }
-        else if (rvol >= 2) { score += 12; breakdown.rvol = 12; }
-        else if (rvol >= 1.3) { score += 8; breakdown.rvol = 8; }
-        else if (rvol >= 1) { score += 4; breakdown.rvol = 4; }
+        if (rvol >= 3) { score += 10; breakdown.rvol = 10; }
+        else if (rvol >= 2) { score += 7; breakdown.rvol = 7; }
+        else if (rvol >= 1.5) { score += 4; breakdown.rvol = 4; }
+        else if (rvol >= 1) { score += 2; breakdown.rvol = 2; }
         else { breakdown.rvol = 0; }
-
-        const avwapDist = Math.abs(Number(item.avwapDistPct ?? 99));
-        if (avwapDist <= 1) { score += 15; breakdown.avwap = 15; }
-        else if (avwapDist <= 2) { score += 12; breakdown.avwap = 12; }
-        else if (avwapDist <= 3.5) { score += 8; breakdown.avwap = 8; }
-        else if (avwapDist <= 6) { score += 4; breakdown.avwap = 4; }
-        else { breakdown.avwap = 0; }
-
-        if (item.f13Signal === "ACCUMULATION" || item.f13Available) { score += 10; breakdown.f13 = 10; }
-        else if (item.f13HoldersCount > 0) { score += 5; breakdown.f13 = 5; }
-        else { breakdown.f13 = 0; }
-
+        const volume = Number(item.volume ?? 0);
+        if (volume >= 1000000) { score += 5; breakdown.volume = 5; }
+        else if (volume >= 300000) { score += 3; breakdown.volume = 3; }
+        else { breakdown.volume = 0; }
+        const dollarVolume = Number(item.dollarVolume ?? (item.price && volume ? item.price * volume : 0));
+        if (dollarVolume >= 1000000) { score += 5; breakdown.dollarVol = 5; }
+        else if (dollarVolume >= 300000) { score += 3; breakdown.dollarVol = 3; }
+        else { breakdown.dollarVol = 0; }
+        const tools = evaluatePivotTools(item);
+        if (tools.aboveVwap) { score += 5; breakdown.aboveVwap = 5; } else { breakdown.aboveVwap = 0; }
+        if (tools.aboveEma20) { score += 5; breakdown.aboveEma20 = 5; } else { breakdown.aboveEma20 = 0; }
+        const ema20 = Number(item.ema20 ?? 0), ema50 = Number(item.ema50 ?? 0);
+        if (ema20 > 0 && ema50 > 0 && ema20 > ema50) { score += 5; breakdown.emaCross = 5; } else { breakdown.emaCross = 0; }
+        const macd = Number(item.macd ?? 0);
+        if (macd > 0) { score += 5; breakdown.macd = 5; } else { breakdown.macd = 0; }
+        const acc = calcAccumulationScore(item);
+        score += Math.min(15, Math.round(acc.score * 1.5));
+        breakdown.accumulation = Math.min(15, Math.round(acc.score * 1.5));
+        const cat = calcCatalystScore(item);
+        score += Math.min(10, cat.score);
+        breakdown.catalyst = Math.min(10, cat.score);
         const debt = item.debtToAssets;
-        if (typeof debt === "number" && debt <= 0.33) { score += 5; breakdown.debt = 5; }
-        else if (typeof debt === "number" && debt <= 0.5) { score += 2; breakdown.debt = 2; }
-        else { breakdown.debt = 0; }
-
+        if (typeof debt === "number" && debt <= 0.33) { score += 5; breakdown.debt = 5; } else { breakdown.debt = 0; }
+        if (!item.hasDilutionRisk) { score += 5; breakdown.noDilution = 5; } else { breakdown.noDilution = 0; }
         if (item.hasDilutionRisk) {
           const penalty = item.dilutionSeverity === "HIGH" ? 30 : 15;
           score -= penalty;
@@ -646,57 +654,49 @@
         }
         const price = Number(item.price ?? 0);
         if (price > 0 && price < 1) { score -= 8; riskFlags.push("تحت $1"); }
-        const volume = Number(item.volume ?? 0);
-        if (volume > 0 && volume < 100000) { score -= 10; riskFlags.push("سيولة منخفضة"); }
-
         const finalScore = Math.max(0, Math.min(100, Math.round(score)));
         let label = "غير جاهز";
+        const siVal = Number(item.shortInterestPct ?? 0);
+        const rvolVal = Number(item.rvol ?? 0);
         if (item.hardBlock) label = "محظور دخول ⛔";
         else if (item.splitCooldownActive) label = "تهدئة بعد تقسيم ⏳";
-        else if (finalScore >= 80) label = "ارتكاز قوي جداً 🔥🔥";
-        else if (finalScore >= 65) label = "ارتكاز قوي 🔥";
-        else if (finalScore >= 50) label = "مرشح متوسط ⚡";
-        else if (finalScore >= 35) label = "متابعة فنية 👀";
-
+        else if (finalScore >= 75 && siVal >= 15 && rvolVal >= 2) label = "ارتكاز قوي جداً 🔥🔥";
+        else if (finalScore >= 55 && siVal >= 10 && rvolVal >= 1.5) label = "ارتكاز قوي 🔥";
+        else if (finalScore >= 35) label = "مرشح متوسط ⚡";
+        else label = "متابعة فنية 👀";
         return { score: finalScore, label, riskFlags: [...new Set(riskFlags)], breakdown };
       }
-
       function computeMultiTargets(price, stopLoss, atrPct, pivotGrade = "ارتكاز قوي", item = null) {
         const p = Number(price);
         if (!Number.isFinite(p) || p <= 0) return [];
         const safeAtr = Math.max(2.0, Math.min(25, Number(atrPct) || 3.5));
-        const rvol = Number(item?.rvol ?? 1);
-        const sv = Number(item?.shortVolumePct ?? 0);
-        const dtc = Number(item?.daysToCover ?? 0);
-        const ctb = Number(item?.ctbPct ?? 0);
-        const score = Number(item?.squeezeScore ?? 50);
         const tools = evaluatePivotTools(item);
-        const isStrongPivot = pivotGrade === "ارتكاز قوي" || pivotGrade === "ارتداد ما بعد التقسيم";
+        const si = Number(item?.shortInterestPct ?? 0);
+        const dtc = Number(item?.daysToCover ?? 0);
+        const isStrongSqueeze = si >= 25 && dtc >= 5;
         const isExtended = pivotGrade === "ممتد";
         const needsBreakout = pivotGrade === "يحتاج اختراق وثبات للدخول";
-        const squeezeBoost = (sv >= 45 ? 0.05 : 0) + (dtc >= 2.5 ? 0.05 : 0) + (ctb >= 25 ? 0.06 : 0) + (rvol >= 2.5 ? 0.05 : 0) + (score >= 75 ? 0.04 : 0);
-        const toolMultiplier = tools.confirmedCount >= 3 ? 1.35 : tools.confirmedCount === 2 ? 1.1 : 0.85;
-        let t1Pct = Math.max(0.12, Math.min(0.35, (safeAtr / 100) * 1.8 * toolMultiplier));
-        let t2Pct = Math.max(t1Pct * 1.65, Math.min(0.75, (safeAtr / 100) * 3.0 * toolMultiplier + squeezeBoost));
-        let t3Pct = Math.max(t2Pct * 1.55, Math.min(1.4, (safeAtr / 100) * 4.5 * toolMultiplier + squeezeBoost * 1.5));
-        if (isExtended) { t1Pct = Math.max(0.08, t1Pct * 0.65); t2Pct = Math.max(t1Pct * 1.5, t2Pct * 0.7); t3Pct = Math.max(t2Pct * 1.4, t3Pct * 0.75); }
-        else if (needsBreakout) { t1Pct = Math.max(0.14, t1Pct * 1.05); t2Pct = Math.max(t1Pct * 1.7, t2Pct * 1.1); t3Pct = Math.max(t2Pct * 1.6, t3Pct * 1.15); }
-        else if (isStrongPivot && tools.toolsConfirmed) { t1Pct = Math.max(0.15, t1Pct * 1.15); }
+        const toolMult = tools.confirmedCount >= 3 ? 1.25 : tools.confirmedCount === 2 ? 1.05 : 0.85;
+        const squeezeBoost = isStrongSqueeze ? 1.4 : 1.0;
+        let t1Pct = Math.max(0.10, Math.min(0.25, (safeAtr / 100) * 1.5 * toolMult));
+        let t2Pct = Math.max(t1Pct * 1.6, Math.min(0.45, (safeAtr / 100) * 2.5 * toolMult * squeezeBoost));
+        let t3Pct = Math.max(t2Pct * 1.5, Math.min(0.70, (safeAtr / 100) * 3.5 * toolMult * squeezeBoost));
+        if (isExtended) { t1Pct *= 0.7; t2Pct *= 0.75; t3Pct *= 0.8; }
+        else if (needsBreakout) { t1Pct *= 1.05; t2Pct *= 1.1; t3Pct *= 1.15; }
         const roundP = (v) => (v < 1 ? Number(v.toFixed(4)) : v < 10 ? Number(v.toFixed(3)) : Number(v.toFixed(2)));
         const t1 = roundP(p * (1 + t1Pct));
         const t2 = roundP(Math.max(t1 * 1.12, p * (1 + t2Pct)));
-        const t3 = roundP(Math.max(t2 * 1.16, p * (1 + t3Pct)));
+        const t3 = roundP(Math.max(t2 * 1.15, p * (1 + t3Pct)));
         const stop = Number.isFinite(Number(stopLoss)) && Number(stopLoss) > 0 ? Number(stopLoss) : roundP(p * 0.92);
         const risk = Math.max(p - stop, p * 0.04);
         const pct = (v) => Number((((v - p) / p) * 100).toFixed(2));
         const rr = (v) => Number(((v - p) / risk).toFixed(2));
         return [
-          { level: 1, label: "T1 (جني أول / مقاومة قريبة)", price: t1, upsidePct: pct(t1), rr: rr(t1), scaleOutPct: 40, requiresToolsConfirmation: !tools.toolsConfirmed },
-          { level: 2, label: "T2 (موجة ارتكاز متوسطة)", price: t2, upsidePct: pct(t2), rr: rr(t2), scaleOutPct: 35, requiresToolsConfirmation: true },
-          { level: 3, label: "T3 (امتداد ارتكاز / سكويز)", price: t3, upsidePct: pct(t3), rr: rr(t3), scaleOutPct: 25, requiresToolsConfirmation: true },
+          { level: 1, label: "T1 (جني أول)", price: t1, upsidePct: pct(t1), rr: rr(t1), scaleOutPct: 40, requiresToolsConfirmation: !tools.toolsConfirmed },
+          { level: 2, label: "T2 (موجة متوسطة)", price: t2, upsidePct: pct(t2), rr: rr(t2), scaleOutPct: 35, requiresToolsConfirmation: true },
+          { level: 3, label: "T3 (امتداد / سكويز)", price: t3, upsidePct: pct(t3), rr: rr(t3), scaleOutPct: 25, requiresToolsConfirmation: true },
         ];
       }
-
       function buildTradePlan(price, atrPct, pivotGrade = "ارتكاز قوي", item = null) {
         const p = Number(price);
         if (!Number.isFinite(p) || p <= 0) return null;
@@ -714,12 +714,9 @@
         const target = targets[0]?.price ?? Number((p * (isPivot ? 1.18 : 1.14)).toFixed(2));
         return { entryLow, entryHigh, stopLoss, target, targets };
       }
-
-      // ====== دالة تقييم الأدوات (مطلوبة في الواجهة) ======
       function getPivotTools(item) {
         return item?.pivotTools || evaluatePivotTools(item);
       }
-
       function renderPivotPlanBlock(item) {
         const grade = item?.pivotGrade || item?.setupType || "يحتاج اختراق وثبات للدخول";
         const entryMode = item?.entryMode || "اختراق وثبات";
@@ -728,14 +725,14 @@
         const totalTools = Number(tools.totalTools ?? 4);
         const plan = item?.plan || buildTradePlan(item.price, item.atrPct ?? 3.5, grade, item) || {};
         const targets = getTargetsList(item);
-
+        const acc = calcAccumulationScore(item);
+        const cat = calcCatalystScore(item);
         const toolChips = [
           `<span class="tool-chip ${tools.aboveVwap ? "ok" : ""}">VWAP/AVWAP</span>`,
           `<span class="tool-chip ${tools.aboveEma20 ? "ok" : ""}">EMA20</span>`,
           `<span class="tool-chip ${tools.aboveEma50 ? "ok" : ""}">EMA50</span>`,
           `<span class="tool-chip ${tools.strongRvol ? "ok" : ""}">RVOL ≥ 1.8x</span>`,
         ].join("");
-
         const targetsHtml = targets.length
           ? targets.map((t) => {
               const ups = typeof t.upsidePct === "number" ? ` (${t.upsidePct >= 0 ? "+" : ""}${t.upsidePct}%)` : "";
@@ -744,12 +741,10 @@
               return `<div class="target-pill"><strong>T${escapeHtml(t.level)}</strong><span class="ltr-num">${formatPrice(t.price)}${escapeHtml(ups)}${escapeHtml(rr)}</span><small>(${escapeHtml(t.scaleOutPct ?? 0)}%${escapeHtml(lock)})</small></div>`;
             }).join("")
           : `<div class="target-pill">لا توجد أهداف محسوبة</div>`;
-
         const entryLow = numOrNull(plan.entryLow);
         const entryHigh = numOrNull(plan.entryHigh);
         const entryText = entryLow !== null && entryHigh !== null ? `${formatPrice(entryLow)} - ${formatPrice(entryHigh)}` : "—";
         const stopText = formatPrice(plan.stopLoss);
-
         return `
           <div class="pivot-plan-card">
             <div class="pivot-header">
@@ -763,26 +758,26 @@
               <span>وقف الخسارة: <strong class="ltr-num">${escapeHtml(stopText)}</strong></span>
             </div>
             <div class="targets-grid">${targetsHtml}</div>
+            <div class="pivot-levels-row" style="margin-top:6px;">
+              <span>سكور التجميع: <strong class="ltr-num">${acc.score}/10</strong></span>
+              <span>سكور المحفز: <strong class="ltr-num">${cat.score}/10</strong></span>
+              <span>تقييم الارتكاز: <strong class="ltr-num">${item.squeezeScore ?? "—"}/100 (${escapeHtml(item.squeezeLabel || "—")})</strong></span>
+            </div>
           </div>
         `;
       }
-
       function syncScopeButtons() {
         document.querySelectorAll(".scope-btn[data-scope]").forEach((btn) => {
           btn.classList.toggle("active", btn.dataset.scope === state.scope);
         });
       }
-
       async function setScope(nextScope) {
         const safeScope = ["market","watchlist","all"].includes(nextScope) ? nextScope : "market";
         if (state.scope === safeScope && state.items.length > 0) return;
-        state.scope = safeScope;
-        state.cursor = 0;
-        state.hasMore = false;
+        state.scope = safeScope; state.cursor = 0; state.hasMore = false;
         syncScopeButtons();
         await fetchRadarFeed({ append: false, force: false });
       }
-
       async function fetchRadarFeed({ append = false, force = false } = {}) {
         if (feedAbortController) feedAbortController.abort();
         feedAbortController = new AbortController();
@@ -791,15 +786,10 @@
         const loadMoreBtn = document.getElementById("load-more-btn");
         if (refreshBtn) refreshBtn.disabled = true;
         if (loadMoreBtn) loadMoreBtn.disabled = true;
-        setStatus(append ? `جاري تحميل المزيد من النطاق (${state.scope})...` : `جاري قراءة الأسهم الجاهزة تلقائياً (${state.scope})...`, "loading");
+        setStatus(append ? `جاري تحميل المزيد (${state.scope})...` : `جاري قراءة الأسهم الجاهزة (${state.scope})...`, "loading");
         try {
           const cursor = append ? state.cursor : 0;
-          const params = new URLSearchParams({
-            scope: state.scope,
-            cursor: String(cursor),
-            limit: String(state.limit),
-            watchlist: state.watchlist.join(","),
-          });
+          const params = new URLSearchParams({ scope: state.scope, cursor: String(cursor), limit: String(state.limit), watchlist: state.watchlist.join(",") });
           if (force) params.set("force", "1");
           const res = await fetch(`${WORKER_BASE_URL}/radar-feed?${params.toString()}`, { signal: feedAbortController.signal });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -809,14 +799,9 @@
           if (append) {
             const seen = new Set(state.items.map((x) => x.ticker || x.symbol));
             const merged = [...state.items];
-            for (const row of incoming) {
-              const key = row.ticker || row.symbol;
-              if (key && !seen.has(key)) { seen.add(key); merged.push(row); }
-            }
+            for (const row of incoming) { const key = row.ticker || row.symbol; if (key && !seen.has(key)) { seen.add(key); merged.push(row); } }
             state.items = merged;
-          } else {
-            state.items = incoming;
-          }
+          } else { state.items = incoming; }
           state.hasMore = pag.hasMore;
           state.cursor = pag.nextCursor ?? cursor;
           state.snapshotTs = data.snapshot_ts || null;
@@ -828,7 +813,7 @@
           renderRadarList();
           const visible = getFilteredItems();
           if (!visible.length && state.filters.readyOnly && state.items.length > 0) {
-            setStatus(`لا توجد أسهم تطابق شرط «الجاهزة فقط» الآن (الإجمالي ${state.items.length}) — أوقف الفلتر لعرض الكل.`, "info");
+            setStatus(`لا توجد أسهم تطابق «الجاهزة فقط» (الإجمالي ${state.items.length}) — أوقف الفلتر لعرض الكل.`, "info");
           } else if (visible.length > 0) {
             const firstTicker = visible[0].ticker || visible[0].symbol;
             const stillExists = visible.some((x) => (x.ticker || x.symbol) === state.selectedSymbol);
@@ -845,7 +830,6 @@
           if (loadMoreBtn) loadMoreBtn.disabled = !state.hasMore;
         }
       }
-
       async function selectSymbol(symbol) {
         const cleanSymbol = String(symbol || "").trim().toUpperCase();
         if (!cleanSymbol) return;
@@ -863,8 +847,9 @@
           const item = await res.json();
           if (item?.ok === false) throw new Error(item?.error || "تعذر جلب السهم");
           const merged = feedFallback ? { ...feedFallback, ...item, price: item.price ?? feedFallback.price, plan: item.plan || feedFallback.plan } : item;
-          renderDetailsCard(merged);
-          setStatus(`تم عرض خطة ${cleanSymbol} على فريم ${state.timeframe.toUpperCase()} (${merged.pivotGrade || merged.setupType || "—"})`, "ok");
+          const enriched = { ...merged, squeezeScore: item.squeezeScore ?? merged.squeezeScore, squeezeLabel: item.squeezeLabel ?? merged.squeezeLabel };
+          renderDetailsCard(enriched);
+          setStatus(`تم عرض خطة ${cleanSymbol} على فريم ${state.timeframe.toUpperCase()} (${enriched.pivotGrade || enriched.setupType || "—"})`, "ok");
         } catch (err) {
           if (err?.name === "AbortError") return;
           setStatus(`تعذر فحص ${cleanSymbol}: ${err?.message || "خطأ"}`, "error");
@@ -872,7 +857,6 @@
           else renderConnectionError(err);
         }
       }
-
       function toggleWatchlist(symbol) {
         const clean = String(symbol || "").trim().toUpperCase();
         if (!clean) return;
@@ -884,7 +868,6 @@
         if (lastRenderedItem) renderDetailsCard(lastRenderedItem);
         if (state.scope === "watchlist") fetchRadarFeed({ append: false, force: false });
       }
-
       function renderRadarList() {
         const container = document.getElementById("radar-list");
         const countEl = document.getElementById("radar-count");
@@ -903,11 +886,14 @@
             const debtLabel = debt !== null ? `L/A ${(debt * 100).toFixed(0)}%` : "L/A —";
             const comp = getCompletenessMeta(item);
             const f13 = getF13Data(item);
+            const score = numOrNull(item.squeezeScore) ?? 0;
+            const scoreColor = score >= 75 ? "#34d399" : score >= 55 ? "#fbbf24" : score >= 35 ? "#60a5fa" : "#94a3b8";
             return `
               <button class="radar-row ${state.selectedSymbol === ticker ? "active" : ""}" data-symbol="${escapeHtml(ticker)}" type="button">
                 <div><strong>${escapeHtml(ticker)}</strong> ${isWatched ? "★" : ""}<small class="ltr-num">${formatPrice(item.price)}</small></div>
                 <span class="pivot-badge ${getPivotBadgeClass(grade)}">${escapeHtml(grade)}</span>
-                <small class="ltr-num">Score ${escapeHtml(item.squeezeScore ?? "—")} | T1 ${t1 ? formatPrice(t1.price) : "—"} | ${escapeHtml(debtLabel)} | ${comp.pct}%${f13.hasAny ? " | 13F" : ""}</small>
+                <small class="ltr-num" style="color:${scoreColor}; font-weight:700;">Score ${score}${item.squeezeLabel ? ` — ${escapeHtml(item.squeezeLabel)}` : ""}</small>
+                <small class="ltr-num">T1 ${t1 ? formatPrice(t1.price) : "—"} | ${escapeHtml(debtLabel)} | ${comp.pct}%${f13.hasAny ? " | 13F" : ""}</small>
               </button>
             `;
           }).join("");
@@ -918,7 +904,6 @@
         const loadMoreBtn = document.getElementById("load-more-btn");
         if (loadMoreBtn) loadMoreBtn.disabled = !state.hasMore || state.isLoading;
       }
-
       function buildTelegramPayload(item) {
         const symbol = String(item.ticker || item.symbol || "—").toUpperCase();
         const mcap = formatMarketCap(item);
@@ -930,13 +915,8 @@
         const f13Summary = f13.hasAny ? `13F: ${f13.holdersCount !== null ? `${f13.holdersCount} مؤسسة/ملف` : "متوفر"}` : "13F: غير متوفر";
         const targets = getTargetsList(item).map((t) => `T${t.level}: ${formatPrice(t.price)}`).join(" | ");
         return {
-          symbol,
-          timeframe: state.timeframe.toUpperCase(),
-          price: item.price ?? null,
-          marketCap: mcap,
-          shortInterestPct: shortInt,
-          ctbPct: ctb,
-          debtToAssets: debtText,
+          symbol, timeframe: state.timeframe.toUpperCase(), price: item.price ?? null,
+          marketCap: mcap, shortInterestPct: shortInt, ctbPct: ctb, debtToAssets: debtText,
           f13: { hasAny: f13.hasAny, holdersCount: f13.holdersCount, latest: f13.items.slice(0, 3) },
           summary: [
             `📊 ${symbol} (${state.timeframe.toUpperCase()}) — ${formatPrice(item.price)}`,
@@ -947,7 +927,6 @@
           ].filter(Boolean).join("\n"),
         };
       }
-
       function renderDetailsCard(item) {
         lastRenderedItem = item;
         const container = document.getElementById("details-card");
@@ -975,7 +954,6 @@
               return `<li>${escapeHtml(name + shares + date)}</li>`;
             }).join("")}</ul>`
           : `<div class="details-meta">${f13.holdersCount !== null ? `عدد المؤسسات: ${f13.holdersCount}` : "لا توجد بيانات 13F مرفقة لهذا الرمز حالياً."}</div>`;
-
         container.innerHTML = `
           <div class="details-head">
             <h3>${escapeHtml(symbol)} — <span class="ltr-num">${formatPrice(item.price)} (${escapeHtml(changeText)})</span></h3>
@@ -1023,14 +1001,12 @@
             <button id="share-tg-btn" class="btn-tg" type="button">إرسال التقرير الكامل إلى التليجرام (${state.timeframe.toUpperCase()})</button>
           </div>
         `;
-
         drawStockChart(item);
         container.querySelectorAll(".tf-btn[data-tf]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const nextTf = btn.dataset.tf;
             if (!nextTf || nextTf === state.timeframe) return;
-            state.timeframe = nextTf;
-            chartHoverIndex = null;
+            state.timeframe = nextTf; chartHoverIndex = null;
             if (state.selectedSymbol) selectSymbol(state.selectedSymbol);
           });
         });
@@ -1042,21 +1018,16 @@
           try {
             const payload = buildTelegramPayload(item);
             const res = await fetch(`${WORKER_BASE_URL}/share-telegram`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data?.ok) throw new Error(data?.error || "فشل الإرسال");
             setStatus(`تم إرسال تقرير ${symbol} إلى التليجرام بنجاح`, "ok");
           } catch (err) {
             setStatus(`تعذر الإرسال إلى التليجرام: ${err?.message || "خطأ"}`, "error");
-          } finally {
-            btn.disabled = false;
-          }
+          } finally { btn.disabled = false; }
         });
       }
-
       document.addEventListener("DOMContentLoaded", () => {
         syncScopeButtons();
         document.querySelectorAll(".scope-btn[data-scope]").forEach((btn) => {
@@ -1087,9 +1058,7 @@
         document.getElementById("load-more-btn")?.addEventListener("click", () => {
           fetchRadarFeed({ append: true, force: false });
         });
-        window.addEventListener("resize", () => {
-          if (lastRenderedItem) drawStockChart(lastRenderedItem);
-        });
+        window.addEventListener("resize", () => { if (lastRenderedItem) drawStockChart(lastRenderedItem); });
         fetchRadarFeed({ append: false, force: false });
       });
     </script>
