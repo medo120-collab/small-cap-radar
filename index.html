@@ -157,6 +157,25 @@
       return result;
     }
 
+    function updateStats(quote, scoreData) {
+      const statEls = document.querySelectorAll(".stats .stat b");
+      if (statEls.length >= 4) {
+        if (quote && quote.price != null) {
+          const changePct = Number(quote.changePercent ?? quote.change ?? 0);
+          const color = changePct >= 0 ? "#22c55e" : "#ef4444";
+          const sign = changePct >= 0 ? "+" : "";
+          statEls[2].textContent = `${sign}${changePct.toFixed(2)}%`;
+          statEls[2].style.color = color;
+          statEls[3].textContent = formatPrice(quote.price);
+        }
+        if (scoreData) {
+          const scoreColor = scoreData.score >= 80 ? "#22c55e" : scoreData.score >= 65 ? "#eab308" : scoreData.score >= 45 ? "#f97316" : "#ef4444";
+          statEls[1].textContent = `${scoreData.score}/100`;
+          statEls[1].style.color = scoreColor;
+        }
+      }
+    }
+
     function renderChartFromCandles(candles) {
       const container = document.getElementById("chartContainer");
       if (!container || !candles || !candles.length) return;
@@ -215,6 +234,7 @@
       const msgEl = document.getElementById("searchMessage");
       try {
         if (msgEl) msgEl.textContent = `جاري جلب البيانات لـ ${ticker}...`;
+        localStorage.setItem("lastTicker", ticker);
         const item = await fetchFullQuote(ticker, "4h");
         let chartData = null;
         try { chartData = await fetchChart(ticker, "5d", "15m"); } catch (e) {}
@@ -256,6 +276,7 @@
           `;
         }
         if (chartData && chartData.candles) renderChartFromCandles(chartData.candles);
+        updateStats({ price: item.price, changePercent: item.changePct }, scoreData);
         setConnectedStatus();
         if (msgEl) msgEl.textContent = `تم عرض بيانات ${ticker} بنجاح.`;
       } catch (err) {
