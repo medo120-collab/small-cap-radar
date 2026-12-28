@@ -518,3 +518,580 @@
         }
         const placedLabels = [];
         const drawLevelLine = (price, color, label, dash = [5, 4]) => {
+          if (!Number.isFinite(price) || price < minP || price > maxP) return;
+          const y = yPrice(price);
+          ctx.save(); ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
+          ctx.setLineDash([]);
+          let labelY = y - 4;
+          for (const prevY of placedLabels) if (Math.abs(labelY - prevY) < 15) labelY = prevY - 15;
+          labelY = Math.max(pad.top + 10, Math.min(h - pad.bottom - 4, labelY));
+          placedLabels.push(labelY);
+          const text = `${label} ${formatPrice(price)}`;
+          ctx.font = "10px system-ui";
+          const textW = ctx.measureText(text).width;
+          ctx.fillStyle = "rgba(10, 16, 29, 0.88)";
+          ctx.fillRect(pad.left + 4, labelY - 10, textW + 8, 13);
+          ctx.fillStyle = color; ctx.fillText(text, pad.left + 8, labelY);
+          ctx.restore();
+        };
+        if (vwapRef) drawLevelLine(vwapRef, "#fbbf24", "VWAP", [2, 3]);
+        if (stop) drawLevelLine(stop, "#f87171", "SL");
+        targets.forEach((p, idx) => drawLevelLine(p, "#34d399", `T${idx + 1}`));
+        ctx.strokeStyle = state.timeframe === "4h" ? "#34d399" : "#60a5fa";
+        ctx.lineWidth = 2.2; ctx.beginPath();
+        series.forEach((p, i) => {
+          const x = xAt(i), y = yPrice(p.close);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        if (chartHoverIndex !== null && chartHoverIndex >= 0 && chartHoverIndex < series.length) {
+          const pt = series[chartHoverIndex], hx = xAt(chartHoverIndex), hy = yPrice(pt.close);
+          ctx.save(); ctx.strokeStyle = "rgba(226,232,240,0.35)"; ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(hx, pad.top); ctx.lineTo(hx, h - pad.bottom + 28); ctx.stroke(); ctx.setLineDash([]);
+          ctx.fillStyle = state.timeframe === "4h" ? "#34d399" : "#60a5fa";
+          ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
+          const boxText = `${pt.label} | ${formatPrice(pt.close)} | Vol ${formatCompactNum(pt.vol)}`;
+          ctx.font = "11px system-ui";
+          const boxW = ctx.measureText(boxText).width + 14;
+          const boxX = Math.min(w - pad.right - boxW - 4, Math.max(pad.left + 4, hx - boxW / 2));
+          ctx.fillStyle = "rgba(15, 23, 42, 0.94)"; ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+          ctx.fillRect(boxX, pad.top + 4, boxW, 22); ctx.strokeRect(boxX, pad.top + 4, boxW, 22);
+          ctx.fillStyle = "#f8fafc"; ctx.fillText(boxText, boxX + 7, pad.top + 19);
+          ctx.restore();
+        }
+        canvas.onmousemove = (ev) => {
+          const r = canvas.getBoundingClientRect();
+          const relX = ev.clientX - r.left - pad.left;
+          if (relX < 0 || relX > plotW) {
+            if (chartHoverIndex !== null) { chartHoverIndex = null; drawStockChart(item); }
+            return;
+          }
+          const idx = Math.round((relX / Math.max(1, plotW)) * (series.length - 1));
+          if (idx !== chartHoverIndex) { chartHoverIndex = idx; drawStockChart(item); }
+        };
+        canvas.onmouseleave = () => { if (chartHoverIndex !== null) { chartHoverIndex = null; drawStockChart(item); } };
+      }
+
+      // ====== دوال التقييم والخطة المحسّنة ======
+      function evaluatePivotTools(item) {
+        const price = Number(item?.price ?? 0);
+        const vwap = Number(item?.vwap ?? item?.avwap ?? 0);
+        const ema20 = Number(item?.ema20 ?? 0);
+        const ema50 = Number(item?.ema50 ?? 0);
+        const rvol = Number(item?.rvol ?? 0);
+        const aboveVwap = price > 0 && vwap > 0 ? price >= vwap : false;
+        const aboveEma20 = price > 0 && ema20 > 0 ? price >= ema20 : false;
+        const aboveEma50 = price > 0 && ema50 > 0 ? price >= ema50 : false;
+        const strongRvol = Number.isFinite(rvol) && rvol >= 1.8;
+        const confirmedCount = [aboveVwap, aboveEma20, aboveEma50, strongRvol].filter(Boolean).length;
+        return { aboveVwap, aboveEma20, aboveEma50, strongRvol, confirmedCount, totalTools: 4, toolsConfirmed: confirmedCount >= 3 };
+      }
+
+      function calculateSqueezeScore(item) {
+        let score = 0;
+        const riskFlags = [];
+        const breakdown = {};
+
+        const si = Number(item.shortInterestPct ?? 0);
+        if (si >= 30) { score += 25; breakdown.short = 25; }
+        else if (si >= 20) { score += 20; breakdown.short = 20; }
+        else if (si >= 15) { score += 15; breakdown.short = 15; }
+        else if (si >= 10) { score += 10; breakdown.short = 10; }
+        else if (si >= 5) { score += 5; breakdown.short = 5; }
+        else { breakdown.short = 0; }
+
+        const dtc = Number(item.daysToCover ?? 0);
+        if (dtc >= 10) { score += 15; breakdown.dtc = 15; }
+        else if (dtc >= 5) { score += 12; breakdown.dtc = 12; }
+        else if (dtc >= 3) { score += 8; breakdown.dtc = 8; }
+        else if (dtc >= 1.5) { score += 4; breakdown.dtc = 4; }
+        else { breakdown.dtc = 0; }
+
+        const ctb = Number(item.ctbPct ?? 0);
+        if (ctb >= 100) { score += 10; breakdown.ctb = 10; }
+        else if (ctb >= 50) { score += 7; breakdown.ctb = 7; }
+        else if (ctb >= 20) { score += 4; breakdown.ctb = 4; }
+        else if (ctb > 0) { score += 2; breakdown.ctb = 2; }
+        else { breakdown.ctb = 0; }
+
+        const rvol = Number(item.rvol ?? 0);
+        if (rvol >= 5) { score += 20; breakdown.rvol = 20; }
+        else if (rvol >= 3) { score += 16; breakdown.rvol = 16; }
+        else if (rvol >= 2) { score += 12; breakdown.rvol = 12; }
+        else if (rvol >= 1.3) { score += 8; breakdown.rvol = 8; }
+        else if (rvol >= 1) { score += 4; breakdown.rvol = 4; }
+        else { breakdown.rvol = 0; }
+
+        const avwapDist = Math.abs(Number(item.avwapDistPct ?? 99));
+        if (avwapDist <= 1) { score += 15; breakdown.avwap = 15; }
+        else if (avwapDist <= 2) { score += 12; breakdown.avwap = 12; }
+        else if (avwapDist <= 3.5) { score += 8; breakdown.avwap = 8; }
+        else if (avwapDist <= 6) { score += 4; breakdown.avwap = 4; }
+        else { breakdown.avwap = 0; }
+
+        if (item.f13Signal === "ACCUMULATION" || item.f13Available) { score += 10; breakdown.f13 = 10; }
+        else if (item.f13HoldersCount > 0) { score += 5; breakdown.f13 = 5; }
+        else { breakdown.f13 = 0; }
+
+        const debt = item.debtToAssets;
+        if (typeof debt === "number" && debt <= 0.33) { score += 5; breakdown.debt = 5; }
+        else if (typeof debt === "number" && debt <= 0.5) { score += 2; breakdown.debt = 2; }
+        else { breakdown.debt = 0; }
+
+        if (item.hasDilutionRisk) {
+          const penalty = item.dilutionSeverity === "HIGH" ? 30 : 15;
+          score -= penalty;
+          riskFlags.push(`تخفيف ${item.dilutionSeverity}: -${penalty}`);
+        }
+        const price = Number(item.price ?? 0);
+        if (price > 0 && price < 1) { score -= 8; riskFlags.push("تحت $1"); }
+        const volume = Number(item.volume ?? 0);
+        if (volume > 0 && volume < 100000) { score -= 10; riskFlags.push("سيولة منخفضة"); }
+
+        const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+        let label = "غير جاهز";
+        if (item.hardBlock) label = "محظور دخول ⛔";
+        else if (item.splitCooldownActive) label = "تهدئة بعد تقسيم ⏳";
+        else if (finalScore >= 80) label = "ارتكاز قوي جداً 🔥🔥";
+        else if (finalScore >= 65) label = "ارتكاز قوي 🔥";
+        else if (finalScore >= 50) label = "مرشح متوسط ⚡";
+        else if (finalScore >= 35) label = "متابعة فنية 👀";
+
+        return { score: finalScore, label, riskFlags: [...new Set(riskFlags)], breakdown };
+      }
+
+      function computeMultiTargets(price, stopLoss, atrPct, pivotGrade = "ارتكاز قوي", item = null) {
+        const p = Number(price);
+        if (!Number.isFinite(p) || p <= 0) return [];
+        const safeAtr = Math.max(2.0, Math.min(25, Number(atrPct) || 3.5));
+        const rvol = Number(item?.rvol ?? 1);
+        const sv = Number(item?.shortVolumePct ?? 0);
+        const dtc = Number(item?.daysToCover ?? 0);
+        const ctb = Number(item?.ctbPct ?? 0);
+        const score = Number(item?.squeezeScore ?? 50);
+        const tools = evaluatePivotTools(item);
+        const isStrongPivot = pivotGrade === "ارتكاز قوي" || pivotGrade === "ارتداد ما بعد التقسيم";
+        const isExtended = pivotGrade === "ممتد";
+        const needsBreakout = pivotGrade === "يحتاج اختراق وثبات للدخول";
+        const squeezeBoost = (sv >= 45 ? 0.05 : 0) + (dtc >= 2.5 ? 0.05 : 0) + (ctb >= 25 ? 0.06 : 0) + (rvol >= 2.5 ? 0.05 : 0) + (score >= 75 ? 0.04 : 0);
+        const toolMultiplier = tools.confirmedCount >= 3 ? 1.35 : tools.confirmedCount === 2 ? 1.1 : 0.85;
+        let t1Pct = Math.max(0.12, Math.min(0.35, (safeAtr / 100) * 1.8 * toolMultiplier));
+        let t2Pct = Math.max(t1Pct * 1.65, Math.min(0.75, (safeAtr / 100) * 3.0 * toolMultiplier + squeezeBoost));
+        let t3Pct = Math.max(t2Pct * 1.55, Math.min(1.4, (safeAtr / 100) * 4.5 * toolMultiplier + squeezeBoost * 1.5));
+        if (isExtended) { t1Pct = Math.max(0.08, t1Pct * 0.65); t2Pct = Math.max(t1Pct * 1.5, t2Pct * 0.7); t3Pct = Math.max(t2Pct * 1.4, t3Pct * 0.75); }
+        else if (needsBreakout) { t1Pct = Math.max(0.14, t1Pct * 1.05); t2Pct = Math.max(t1Pct * 1.7, t2Pct * 1.1); t3Pct = Math.max(t2Pct * 1.6, t3Pct * 1.15); }
+        else if (isStrongPivot && tools.toolsConfirmed) { t1Pct = Math.max(0.15, t1Pct * 1.15); }
+        const roundP = (v) => (v < 1 ? Number(v.toFixed(4)) : v < 10 ? Number(v.toFixed(3)) : Number(v.toFixed(2)));
+        const t1 = roundP(p * (1 + t1Pct));
+        const t2 = roundP(Math.max(t1 * 1.12, p * (1 + t2Pct)));
+        const t3 = roundP(Math.max(t2 * 1.16, p * (1 + t3Pct)));
+        const stop = Number.isFinite(Number(stopLoss)) && Number(stopLoss) > 0 ? Number(stopLoss) : roundP(p * 0.92);
+        const risk = Math.max(p - stop, p * 0.04);
+        const pct = (v) => Number((((v - p) / p) * 100).toFixed(2));
+        const rr = (v) => Number(((v - p) / risk).toFixed(2));
+        return [
+          { level: 1, label: "T1 (جني أول / مقاومة قريبة)", price: t1, upsidePct: pct(t1), rr: rr(t1), scaleOutPct: 40, requiresToolsConfirmation: !tools.toolsConfirmed },
+          { level: 2, label: "T2 (موجة ارتكاز متوسطة)", price: t2, upsidePct: pct(t2), rr: rr(t2), scaleOutPct: 35, requiresToolsConfirmation: true },
+          { level: 3, label: "T3 (امتداد ارتكاز / سكويز)", price: t3, upsidePct: pct(t3), rr: rr(t3), scaleOutPct: 25, requiresToolsConfirmation: true },
+        ];
+      }
+
+      function buildTradePlan(price, atrPct, pivotGrade = "ارتكاز قوي", item = null) {
+        const p = Number(price);
+        if (!Number.isFinite(p) || p <= 0) return null;
+        const safeAtr = Number.isFinite(Number(atrPct)) ? Number(atrPct) : 3.5;
+        const isPivot = pivotGrade === "ارتكاز قوي" || pivotGrade === "ارتداد ما بعد التقسيم";
+        const isExtended = pivotGrade === "ممتد";
+        const needsBreakout = pivotGrade === "يحتاج اختراق وثبات للدخول";
+        const entryLow = Number((p * (isExtended ? 0.95 : needsBreakout ? 1.01 : isPivot ? 0.985 : 0.992)).toFixed(2));
+        const entryHigh = Number((p * (isExtended ? 0.99 : needsBreakout ? 1.04 : isPivot ? 1.005 : 1.01)).toFixed(2));
+        const avwap = Number(item?.vwap ?? item?.avwap ?? 0);
+        const atrStop = p * (1 - Math.max(0.045, Math.min(0.11, (safeAtr / 100) * 1.1)));
+        const avwapStop = avwap > 0 && avwap < p ? avwap * 0.98 : atrStop;
+        const stopLoss = Number(Math.max(0.01, Math.min(atrStop, avwapStop)).toFixed(2));
+        const targets = computeMultiTargets(p, stopLoss, safeAtr, pivotGrade, item);
+        const target = targets[0]?.price ?? Number((p * (isPivot ? 1.18 : 1.14)).toFixed(2));
+        return { entryLow, entryHigh, stopLoss, target, targets };
+      }
+
+      // ====== دالة تقييم الأدوات (مطلوبة في الواجهة) ======
+      function getPivotTools(item) {
+        return item?.pivotTools || evaluatePivotTools(item);
+      }
+
+      function renderPivotPlanBlock(item) {
+        const grade = item?.pivotGrade || item?.setupType || "يحتاج اختراق وثبات للدخول";
+        const entryMode = item?.entryMode || "اختراق وثبات";
+        const tools = getPivotTools(item);
+        const confirmed = getConfirmedCount(item);
+        const totalTools = Number(tools.totalTools ?? 4);
+        const plan = item?.plan || buildTradePlan(item.price, item.atrPct ?? 3.5, grade, item) || {};
+        const targets = getTargetsList(item);
+
+        const toolChips = [
+          `<span class="tool-chip ${tools.aboveVwap ? "ok" : ""}">VWAP/AVWAP</span>`,
+          `<span class="tool-chip ${tools.aboveEma20 ? "ok" : ""}">EMA20</span>`,
+          `<span class="tool-chip ${tools.aboveEma50 ? "ok" : ""}">EMA50</span>`,
+          `<span class="tool-chip ${tools.strongRvol ? "ok" : ""}">RVOL ≥ 1.8x</span>`,
+        ].join("");
+
+        const targetsHtml = targets.length
+          ? targets.map((t) => {
+              const ups = typeof t.upsidePct === "number" ? ` (${t.upsidePct >= 0 ? "+" : ""}${t.upsidePct}%)` : "";
+              const rr = typeof t.rr === "number" ? ` | R:R ${t.rr}` : "";
+              const lock = t.requiresToolsConfirmation ? " • يتطلب ثبات" : "";
+              return `<div class="target-pill"><strong>T${escapeHtml(t.level)}</strong><span class="ltr-num">${formatPrice(t.price)}${escapeHtml(ups)}${escapeHtml(rr)}</span><small>(${escapeHtml(t.scaleOutPct ?? 0)}%${escapeHtml(lock)})</small></div>`;
+            }).join("")
+          : `<div class="target-pill">لا توجد أهداف محسوبة</div>`;
+
+        const entryLow = numOrNull(plan.entryLow);
+        const entryHigh = numOrNull(plan.entryHigh);
+        const entryText = entryLow !== null && entryHigh !== null ? `${formatPrice(entryLow)} - ${formatPrice(entryHigh)}` : "—";
+        const stopText = formatPrice(plan.stopLoss);
+
+        return `
+          <div class="pivot-plan-card">
+            <div class="pivot-header">
+              <span class="pivot-badge ${getPivotBadgeClass(grade)}">${escapeHtml(grade)}</span>
+              <span class="pivot-mode">${escapeHtml(entryMode)}</span>
+              <span class="pivot-tools-count ltr-num">ثبات الأدوات: ${confirmed}/${totalTools}</span>
+            </div>
+            <div class="pivot-tools-row">${toolChips}</div>
+            <div class="pivot-levels-row">
+              <span>الدخول: <strong class="ltr-num">${escapeHtml(entryText)}</strong></span>
+              <span>وقف الخسارة: <strong class="ltr-num">${escapeHtml(stopText)}</strong></span>
+            </div>
+            <div class="targets-grid">${targetsHtml}</div>
+          </div>
+        `;
+      }
+
+      function syncScopeButtons() {
+        document.querySelectorAll(".scope-btn[data-scope]").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.scope === state.scope);
+        });
+      }
+
+      async function setScope(nextScope) {
+        const safeScope = ["market","watchlist","all"].includes(nextScope) ? nextScope : "market";
+        if (state.scope === safeScope && state.items.length > 0) return;
+        state.scope = safeScope;
+        state.cursor = 0;
+        state.hasMore = false;
+        syncScopeButtons();
+        await fetchRadarFeed({ append: false, force: false });
+      }
+
+      async function fetchRadarFeed({ append = false, force = false } = {}) {
+        if (feedAbortController) feedAbortController.abort();
+        feedAbortController = new AbortController();
+        state.isLoading = true;
+        const refreshBtn = document.getElementById("refresh-btn");
+        const loadMoreBtn = document.getElementById("load-more-btn");
+        if (refreshBtn) refreshBtn.disabled = true;
+        if (loadMoreBtn) loadMoreBtn.disabled = true;
+        setStatus(append ? `جاري تحميل المزيد من النطاق (${state.scope})...` : `جاري قراءة الأسهم الجاهزة تلقائياً (${state.scope})...`, "loading");
+        try {
+          const cursor = append ? state.cursor : 0;
+          const params = new URLSearchParams({
+            scope: state.scope,
+            cursor: String(cursor),
+            limit: String(state.limit),
+            watchlist: state.watchlist.join(","),
+          });
+          if (force) params.set("force", "1");
+          const res = await fetch(`${WORKER_BASE_URL}/radar-feed?${params.toString()}`, { signal: feedAbortController.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const pag = normalizeRadarPagination(data);
+          const incoming = Array.isArray(data.items) ? data.items : [];
+          if (append) {
+            const seen = new Set(state.items.map((x) => x.ticker || x.symbol));
+            const merged = [...state.items];
+            for (const row of incoming) {
+              const key = row.ticker || row.symbol;
+              if (key && !seen.has(key)) { seen.add(key); merged.push(row); }
+            }
+            state.items = merged;
+          } else {
+            state.items = incoming;
+          }
+          state.hasMore = pag.hasMore;
+          state.cursor = pag.nextCursor ?? cursor;
+          state.snapshotTs = data.snapshot_ts || null;
+          const snapEl = document.getElementById("snapshot-meta");
+          if (snapEl) {
+            const ts = data.snapshot_ts ? new Date(data.snapshot_ts).toLocaleTimeString("ar-SA") : "الآن";
+            snapEl.textContent = `آخر لقطة: ${ts} • الإجمالي: ${state.items.length}`;
+          }
+          renderRadarList();
+          const visible = getFilteredItems();
+          if (!visible.length && state.filters.readyOnly && state.items.length > 0) {
+            setStatus(`لا توجد أسهم تطابق شرط «الجاهزة فقط» الآن (الإجمالي ${state.items.length}) — أوقف الفلتر لعرض الكل.`, "info");
+          } else if (visible.length > 0) {
+            const firstTicker = visible[0].ticker || visible[0].symbol;
+            const stillExists = visible.some((x) => (x.ticker || x.symbol) === state.selectedSymbol);
+            if (!state.selectedSymbol || (!append && !stillExists)) await selectSymbol(firstTicker);
+            setStatus(`تم التحديث (${state.scope}) — ${visible.length} معروض من ${state.items.length}`, "ok");
+          }
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+          setStatus(`تعذر جلب بيانات الرادار: ${err?.message || "Failed to fetch"}`, "error");
+          renderConnectionError(err);
+        } finally {
+          state.isLoading = false;
+          if (refreshBtn) refreshBtn.disabled = false;
+          if (loadMoreBtn) loadMoreBtn.disabled = !state.hasMore;
+        }
+      }
+
+      async function selectSymbol(symbol) {
+        const cleanSymbol = String(symbol || "").trim().toUpperCase();
+        if (!cleanSymbol) return;
+        if (quoteAbortController) quoteAbortController.abort();
+        quoteAbortController = new AbortController();
+        chartHoverIndex = null;
+        state.selectedSymbol = cleanSymbol;
+        renderRadarList();
+        setStatus(`جاري فحص ${cleanSymbol} (فريم ${state.timeframe.toUpperCase()})...`, "loading");
+        const feedFallback = state.items.find((x) => String(x.ticker || x.symbol).toUpperCase() === cleanSymbol);
+        try {
+          const url = `${WORKER_BASE_URL}/quote?symbol=${encodeURIComponent(cleanSymbol)}&timeframe=${encodeURIComponent(state.timeframe)}`;
+          const res = await fetch(url, { signal: quoteAbortController.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const item = await res.json();
+          if (item?.ok === false) throw new Error(item?.error || "تعذر جلب السهم");
+          const merged = feedFallback ? { ...feedFallback, ...item, price: item.price ?? feedFallback.price, plan: item.plan || feedFallback.plan } : item;
+          renderDetailsCard(merged);
+          setStatus(`تم عرض خطة ${cleanSymbol} على فريم ${state.timeframe.toUpperCase()} (${merged.pivotGrade || merged.setupType || "—"})`, "ok");
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+          setStatus(`تعذر فحص ${cleanSymbol}: ${err?.message || "خطأ"}`, "error");
+          if (feedFallback) renderDetailsCard(feedFallback);
+          else renderConnectionError(err);
+        }
+      }
+
+      function toggleWatchlist(symbol) {
+        const clean = String(symbol || "").trim().toUpperCase();
+        if (!clean) return;
+        const idx = state.watchlist.indexOf(clean);
+        if (idx >= 0) { state.watchlist.splice(idx, 1); setStatus(`تمت إزالة ${clean} من قائمة المراقبة`, "info"); }
+        else { state.watchlist.unshift(clean); setStatus(`تمت إضافة ${clean} إلى قائمة المراقبة`, "ok"); }
+        saveWatchlist();
+        renderRadarList();
+        if (lastRenderedItem) renderDetailsCard(lastRenderedItem);
+        if (state.scope === "watchlist") fetchRadarFeed({ append: false, force: false });
+      }
+
+      function renderRadarList() {
+        const container = document.getElementById("radar-list");
+        const countEl = document.getElementById("radar-count");
+        const visible = getFilteredItems();
+        if (countEl) countEl.textContent = String(visible.length);
+        if (!container) return;
+        if (!visible.length) {
+          container.innerHTML = `<div class="empty-state">لا توجد أسهم تطابق الفلاتر الحالية. جرّب إيقاف «الجاهزة تلقائياً فقط».</div>`;
+        } else {
+          container.innerHTML = visible.map((item) => {
+            const ticker = String(item.ticker || item.symbol || "—").toUpperCase();
+            const grade = item.pivotGrade || item.setupType || "—";
+            const t1 = getTargetsList(item)[0];
+            const isWatched = state.watchlist.includes(ticker);
+            const debt = getDebtRatio(item);
+            const debtLabel = debt !== null ? `L/A ${(debt * 100).toFixed(0)}%` : "L/A —";
+            const comp = getCompletenessMeta(item);
+            const f13 = getF13Data(item);
+            return `
+              <button class="radar-row ${state.selectedSymbol === ticker ? "active" : ""}" data-symbol="${escapeHtml(ticker)}" type="button">
+                <div><strong>${escapeHtml(ticker)}</strong> ${isWatched ? "★" : ""}<small class="ltr-num">${formatPrice(item.price)}</small></div>
+                <span class="pivot-badge ${getPivotBadgeClass(grade)}">${escapeHtml(grade)}</span>
+                <small class="ltr-num">Score ${escapeHtml(item.squeezeScore ?? "—")} | T1 ${t1 ? formatPrice(t1.price) : "—"} | ${escapeHtml(debtLabel)} | ${comp.pct}%${f13.hasAny ? " | 13F" : ""}</small>
+              </button>
+            `;
+          }).join("");
+          container.querySelectorAll("[data-symbol]").forEach((el) => {
+            el.addEventListener("click", () => selectSymbol(el.dataset.symbol));
+          });
+        }
+        const loadMoreBtn = document.getElementById("load-more-btn");
+        if (loadMoreBtn) loadMoreBtn.disabled = !state.hasMore || state.isLoading;
+      }
+
+      function buildTelegramPayload(item) {
+        const symbol = String(item.ticker || item.symbol || "—").toUpperCase();
+        const mcap = formatMarketCap(item);
+        const shortInt = formatPctOrDash(getShortInterest(item));
+        const ctb = formatPctOrDash(getCtb(item));
+        const debt = getDebtRatio(item);
+        const debtText = debt !== null ? `${(debt * 100).toFixed(1)}%` : "—";
+        const f13 = getF13Data(item);
+        const f13Summary = f13.hasAny ? `13F: ${f13.holdersCount !== null ? `${f13.holdersCount} مؤسسة/ملف` : "متوفر"}` : "13F: غير متوفر";
+        const targets = getTargetsList(item).map((t) => `T${t.level}: ${formatPrice(t.price)}`).join(" | ");
+        return {
+          symbol,
+          timeframe: state.timeframe.toUpperCase(),
+          price: item.price ?? null,
+          marketCap: mcap,
+          shortInterestPct: shortInt,
+          ctbPct: ctb,
+          debtToAssets: debtText,
+          f13: { hasAny: f13.hasAny, holdersCount: f13.holdersCount, latest: f13.items.slice(0, 3) },
+          summary: [
+            `📊 ${symbol} (${state.timeframe.toUpperCase()}) — ${formatPrice(item.price)}`,
+            `Grade: ${item.pivotGrade || item.setupType || "—"} | Tools: ${getConfirmedCount(item)}/4`,
+            `Market Cap: ${mcap} | Short Interest: ${shortInt} | CTB: ${ctb}`,
+            `L/A: ${debtText} | ${f13Summary}`,
+            targets ? `الأهداف: ${targets}` : "",
+          ].filter(Boolean).join("\n"),
+        };
+      }
+
+      function renderDetailsCard(item) {
+        lastRenderedItem = item;
+        const container = document.getElementById("details-card");
+        if (!container) return;
+        const symbol = String(item.ticker || item.symbol || "—").toUpperCase();
+        const isWatched = state.watchlist.includes(symbol);
+        const debt = getDebtRatio(item);
+        const debtText = debt !== null ? `${(debt * 100).toFixed(1)}%` : "غير متوفر";
+        const highDebtWarn = debt !== null && debt > DEBT_SAFETY_LIMIT;
+        const comp = getCompletenessMeta(item);
+        const floatText = formatCompactNum(item.freeFloat ?? item.floatShares ?? item.float);
+        const shortText = formatPctOrDash(getShortInterest(item));
+        const ctbText = formatPctOrDash(getCtb(item));
+        const mcapText = formatMarketCap(item);
+        const f13 = getF13Data(item);
+        const changeNum = numOrNull(item.changePct);
+        const changeText = changeNum === null ? "—" : `${changeNum >= 0 ? "+" : ""}${changeNum.toFixed(2)}%`;
+        const secList = Array.isArray(item.filings) ? item.filings : Array.isArray(item.secFilings) ? item.secFilings : Array.isArray(item.news) ? item.news : [];
+        const f13ListHtml = f13.items.length
+          ? `<ul class="news-list">${f13.items.slice(0, 5).map((entry) => {
+              if (typeof entry === "string") return `<li>${escapeHtml(entry)}</li>`;
+              const name = entry?.holder || entry?.institution || entry?.title || entry?.form || "ملف 13F";
+              const shares = entry?.shares ? ` • ${formatCompactNum(entry.shares)} سهم` : "";
+              const date = entry?.date || entry?.filedAt ? ` • ${entry.date || entry.filedAt}` : "";
+              return `<li>${escapeHtml(name + shares + date)}</li>`;
+            }).join("")}</ul>`
+          : `<div class="details-meta">${f13.holdersCount !== null ? `عدد المؤسسات: ${f13.holdersCount}` : "لا توجد بيانات 13F مرفقة لهذا الرمز حالياً."}</div>`;
+
+        container.innerHTML = `
+          <div class="details-head">
+            <h3>${escapeHtml(symbol)} — <span class="ltr-num">${formatPrice(item.price)} (${escapeHtml(changeText)})</span></h3>
+            <div class="details-actions">
+              <span>CIK: ${escapeHtml(item.cik || "—")}</span>
+              <span class="ltr-num">اكتمال: ${comp.pct}%</span>
+              <button id="toggle-watch-btn" type="button">${isWatched ? "إزالة من المراقبة" : "إضافة للمراقبة"}</button>
+            </div>
+          </div>
+          ${highDebtWarn ? `<div class="warn-banner">تحذير مخاطر: نسبة الديون (L/A) عند ${escapeHtml(debtText)} وتتجاوز حد 33%.</div>` : ""}
+          <div class="chart-panel">
+            <div class="chart-header">
+              <strong>شارت السهم والمستويات</strong>
+              <div class="chart-controls">
+                <div class="tf-switch" role="group" aria-label="الإطار الزمني">
+                  <button type="button" class="tf-btn ${state.timeframe === "1h" ? "active" : ""}" data-tf="1h">1H</button>
+                  <button type="button" class="tf-btn ${state.timeframe === "4h" ? "active" : ""}" data-tf="4h">4H (ارتكاز)</button>
+                  <button type="button" class="tf-btn ${state.timeframe === "1d" ? "active" : ""}" data-tf="1d">1D</button>
+                </div>
+                <div class="chart-legend"><span>السعر</span><span>VWAP/AVWAP</span><span>T1–T3</span><span>SL</span></div>
+              </div>
+            </div>
+            <canvas id="stock-chart" class="chart-canvas"></canvas>
+          </div>
+          ${renderPivotPlanBlock(item)}
+          <div class="metrics-grid">
+            <div class="metric-box">Market Cap<strong class="ltr-num">${escapeHtml(mcapText)}</strong></div>
+            <div class="metric-box">Short Interest<strong class="ltr-num">${escapeHtml(shortText)}</strong></div>
+            <div class="metric-box">CTB<strong class="ltr-num">${escapeHtml(ctbText)}</strong></div>
+            <div class="metric-box">Free Float<strong class="ltr-num">${escapeHtml(floatText)}</strong></div>
+            <div class="metric-box">RVOL<strong class="ltr-num">${escapeHtml(item.rvol ?? "—")}x</strong></div>
+            <div class="metric-box">AVWAP<strong class="ltr-num">${escapeHtml(formatPctOrDash(item.avwapDistPct))}</strong></div>
+            <div class="metric-box">ATR<strong class="ltr-num">${escapeHtml(formatPctOrDash(item.atrPct))}</strong></div>
+            <div class="metric-box">الديون (L/A)<strong class="ltr-num">${escapeHtml(debtText)}</strong></div>
+          </div>
+          <div class="intel-grid">
+            <div class="intel-section"><h4>ملفات 13F وملكية المؤسسات</h4>${f13ListHtml}</div>
+            <div class="intel-section"><h4>إشعارات SEC والأخبار</h4>${
+              secList.length
+                ? `<ul class="news-list">${secList.slice(0, 5).map((n) => `<li>${escapeHtml(typeof n === "string" ? n : n?.title || n?.form || JSON.stringify(n))}</li>`).join("")}</ul>`
+                : `<div class="details-meta">لا توجد إشعارات SEC أو أخبار إضافية مرفقة لهذا الرمز حالياً.</div>`
+            }</div>
+          </div>
+          <div class="tg-actions">
+            <button id="share-tg-btn" class="btn-tg" type="button">إرسال التقرير الكامل إلى التليجرام (${state.timeframe.toUpperCase()})</button>
+          </div>
+        `;
+
+        drawStockChart(item);
+        container.querySelectorAll(".tf-btn[data-tf]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const nextTf = btn.dataset.tf;
+            if (!nextTf || nextTf === state.timeframe) return;
+            state.timeframe = nextTf;
+            chartHoverIndex = null;
+            if (state.selectedSymbol) selectSymbol(state.selectedSymbol);
+          });
+        });
+        document.getElementById("toggle-watch-btn")?.addEventListener("click", () => toggleWatchlist(symbol));
+        document.getElementById("share-tg-btn")?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          setStatus(`جاري إرسال تقرير ${symbol} (${state.timeframe.toUpperCase()}) إلى التليجرام...`, "loading");
+          try {
+            const payload = buildTelegramPayload(item);
+            const res = await fetch(`${WORKER_BASE_URL}/share-telegram`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.ok) throw new Error(data?.error || "فشل الإرسال");
+            setStatus(`تم إرسال تقرير ${symbol} إلى التليجرام بنجاح`, "ok");
+          } catch (err) {
+            setStatus(`تعذر الإرسال إلى التليجرام: ${err?.message || "خطأ"}`, "error");
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        syncScopeButtons();
+        document.querySelectorAll(".scope-btn[data-scope]").forEach((btn) => {
+          btn.addEventListener("click", () => setScope(btn.dataset.scope));
+        });
+        const bindFilter = (id, key) => {
+          document.getElementById(id)?.addEventListener("change", (e) => {
+            state.filters[key] = Boolean(e.target.checked);
+            renderRadarList();
+          });
+        };
+        bindFilter("filter-ready-only", "readyOnly");
+        bindFilter("filter-complete", "completeOnly");
+        bindFilter("filter-safe-debt", "safeDebtOnly");
+        bindFilter("filter-confirmed-tools", "confirmedToolsOnly");
+        bindFilter("filter-has-13f", "has13FOnly");
+        document.getElementById("symbol-search-form")?.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const input = document.getElementById("symbol-search-input");
+          const symbol = String(input?.value || "").trim().toUpperCase();
+          if (!symbol) { setStatus("أدخل رمز السهم أولاً (مثال: UAMY)", "info"); input?.focus(); return; }
+          selectSymbol(symbol);
+        });
+        document.getElementById("refresh-btn")?.addEventListener("click", () => {
+          state.cursor = 0;
+          fetchRadarFeed({ append: false, force: true });
+        });
+        document.getElementById("load-more-btn")?.addEventListener("click", () => {
+          fetchRadarFeed({ append: true, force: false });
+        });
+        window.addEventListener("resize", () => {
+          if (lastRenderedItem) drawStockChart(lastRenderedItem);
+        });
+        fetchRadarFeed({ append: false, force: false });
+      });
+    </script>
+  </body>
+</html>
