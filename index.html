@@ -13,8 +13,8 @@
     .brand small { display:block; margin-top:4px; font-size:0.85rem; color:var(--muted); }
     .status { font-size:0.85rem; color:var(--muted); }
     .container { max-width:1460px; margin:0 auto; padding:18px 20px; }
-    .filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
-    .filter-chip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:0.82rem; user-select:none; }
+    .filters { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; }
+    .filter-chip { display:inline-flex; align-items:center; gap:3px; padding:3px 8px; border-radius:999px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:0.72rem; user-select:none; }
     .filter-chip.active { background:rgba(52,211,153,0.2); border-color:var(--accent); color:var(--accent); font-weight:700; }
     .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
     .stat { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; text-align:center; }
@@ -120,13 +120,14 @@
     let chartInstance = null;
 
     const FILTERS = [
-      { id: "strong", label: "🔥 ارتكاز قوي فقط", test: (it) => (it.squeezeScore ?? 0) >= 65 && (it.shortInterestPct ?? 0) >= 10 && (it.rvol ?? 0) >= 1.5 },
+      { id: "strong", label: "🔥 ارتكاز قوي", test: (it) => (it.squeezeScore ?? 0) >= 65 && (it.shortInterestPct ?? 0) >= 10 && (it.rvol ?? 0) >= 1.5 },
       { id: "rvol2", label: "RVOL ≥ 2x", test: (it) => (it.rvol ?? 0) >= 2 },
       { id: "short15", label: "Short ≥ 15%", test: (it) => (it.shortInterestPct ?? 0) >= 15 },
-      { id: "nodil", label: "لا تخفيف حديث", test: (it) => !it.hasDilutionRisk },
-      { id: "has13f", label: "13F موجود", test: (it) => it.f13Available || it.f13Signal === "ACCUMULATION" || it.f13Signal === "FILED" },
+      { id: "nodil", label: "لا تخفيف", test: (it) => !it.hasDilutionRisk },
+      { id: "has13f", label: "13F", test: (it) => it.f13Available || it.f13Signal === "ACCUMULATION" || it.f13Signal === "FILED" },
       { id: "smallcap", label: "السعر < $5", test: (it) => (it.price ?? 999) < 5 },
       { id: "nearvwap", label: "AVWAP ≤ 2%", test: (it) => Math.abs(it.avwapDistPct ?? 99) <= 2 },
+      { id: "postsplit", label: "🔄 ما بعد التقسيم", test: (it) => it.splitState === "COOLDOWN" || it.splitState === "POST_SPLIT_STALE" || it.reverseSplitRisk },
     ];
 
     function formatNumber(num) {
@@ -265,8 +266,9 @@
       listEl.innerHTML = sorted.map(it => {
         const sc = it.squeezeScore ?? 0;
         const color = sc >= 75 ? "#34d399" : sc >= 55 ? "#fbbf24" : sc >= 35 ? "#60a5fa" : "#94a3b8";
+        const splitBadge = (it.splitState === "COOLDOWN" || it.splitState === "POST_SPLIT_STALE") ? `🔄 ${it.splitState}` : (it.reverseSplitRisk ? "🔄 تقسيم" : "");
         return `<div style="background:#1e293b; padding:8px; margin-bottom:8px; border-radius:8px; border-right:3px solid ${color};">
-          <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${sc}/100 (${it.squeezeLabel || "—"})</div>
+          <div style="cursor:pointer; font-weight:bold; color:#60a5fa;" data-ticker="${it.ticker}">${it.ticker} — ${sc}/100 (${it.squeezeLabel || "—"}) ${splitBadge}</div>
           <div style="font-size:0.75rem; color:#94a3b8;">السعر: ${formatPrice(it.price)} | التغير: ${it.changePct ?? "—"}% | RVOL: ${it.rvol ?? "—"}x</div>
           <div style="font-size:0.75rem; color:#94a3b8;">SI: ${it.shortInterestPct ?? "—"}% | ${it.hasDilutionRisk ? "⚠️ تخفيف" : "✅ لا تخفيف"}</div>
         </div>`;
@@ -332,6 +334,9 @@
             </div>
           ` : "";
           const badCls = getBadgeClass(rating);
+          const splitInfo = (item.splitState === "COOLDOWN" || item.splitState === "POST_SPLIT_STALE")
+            ? `<div class="warn">🔄 <b>ما بعد التقسيم:</b> ${item.splitState}${item.lastReverseSplitDate ? ` — ${item.lastReverseSplitDate}` : ""}${item.reverseSplitRatio ? ` (${item.reverseSplitRatio})` : ""}</div>`
+            : "";
           aEl.innerHTML = `
             <p><strong>الرمز:</strong> ${item.ticker || ticker} <span class="badge ${badCls}">${rating}</span></p>
             <p><strong>السعر:</strong> ${formatPrice(item.price)} | <strong>التغير:</strong> <span style="color:${(item.changePct ?? 0) >= 0 ? "#22c55e" : "#ef4444"};">${item.changePct ?? "—"}%</span></p>
@@ -339,6 +344,7 @@
             <p><strong>Market Cap:</strong> ${mcapF} | <strong>Float:</strong> ${formatNumber(item.floatShares)}</p>
             <p><strong>Short Interest:</strong> ${shortPercent != null ? shortPercent + "%" : "—"} | <strong>Days to Cover:</strong> ${daysToCover ?? "—"}</p>
             <p><strong>CTB:</strong> ${item.ctbPct != null ? item.ctbPct + "%" : "—"} | <strong>13F:</strong> ${item.f13Signal || "NONE"}</p>
+            ${splitInfo}
             ${item.hasDilutionRisk ? `<div class="warn">⚠️ خطر تخفيف: ${item.dilutionSeverity || ""} ${(item.filingFlags || []).join(", ")}</div>` : ""}
             <hr>
             <p style="font-size:1.1rem;"><strong>تقييم الجاهزية:</strong> <span style="color:${score >= 80 ? "#22c55e" : score >= 65 ? "#eab308" : score >= 45 ? "#f97316" : "#ef4444"}; font-weight:bold;">${score}/100</span></p>
