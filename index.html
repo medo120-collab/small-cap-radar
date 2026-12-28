@@ -146,8 +146,8 @@
       if (!Number.isFinite(n)) return "—";
       return `${n.toFixed(2)}%`;
     }
-  </script>
-      // ============ حساب المؤشرات والتقييم ============
+
+    // ============ حساب المؤشرات والتقييم ============
     function calcEMAArray(closes, period) {
       const result = [];
       if (closes.length < period) return result;
@@ -530,7 +530,6 @@
           rating: item.squeezeLabel || item.pivotGrade || "—",
           details: []
         };
-        // عرض مبسط (يمكن توسيعه لاحقاً باستخدام بيانات /quote كاملة)
         const analysisEl = document.getElementById("analysisResults");
         if (analysisEl) {
           analysisEl.innerHTML = `
