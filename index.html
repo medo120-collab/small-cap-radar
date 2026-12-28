@@ -209,7 +209,7 @@
     </header>
 
     <div class="quality-bar" aria-label="فلاتر دقة البيانات والمخاطر">
-      <label class="filter-chip"><input id="filter-ready-only" type="checkbox" checked /><span>الجاهزة تلقائياً فقط</span></label>
+      <label class="filter-chip"><input id="filter-ready-only" type="checkbox" /><span>الجاهزة تلقائياً فقط</span></label>
       <label class="filter-chip"><input id="filter-complete" type="checkbox" /><span>مكتمل البيانات</span></label>
       <label class="filter-chip"><input id="filter-safe-debt" type="checkbox" /><span>الديون ≤ 33%</span></label>
       <label class="filter-chip"><input id="filter-confirmed-tools" type="checkbox" /><span>ثبات ≥ 3/4 أدوات</span></label>
@@ -263,7 +263,7 @@
         items: [], cursor: 0, limit: 20, hasMore: false, scope: "market", timeframe: "4h",
         selectedSymbol: null, isLoading: false, snapshotTs: null,
         watchlist: safeReadWatchlist(),
-        filters: { readyOnly: true, completeOnly: false, safeDebtOnly: false, confirmedToolsOnly: false, has13FOnly: false },
+        filters: { readyOnly: false, completeOnly: false, safeDebtOnly: false, confirmedToolsOnly: false, has13FOnly: false },
       };
       let lastRenderedItem = null;
       let feedAbortController = null;
@@ -420,7 +420,7 @@
           </div>
         `;
       }
-            function aggregateTo4H(rawCandles) {
+      function aggregateTo4H(rawCandles) {
         const out = [];
         for (let i = 0; i < rawCandles.length; i += 4) {
           const chunk = rawCandles.slice(i, i + 4);
@@ -812,8 +812,8 @@
           }
           renderRadarList();
           const visible = getFilteredItems();
-          if (!visible.length && state.filters.readyOnly && state.items.length > 0) {
-            setStatus(`لا توجد أسهم تطابق «الجاهزة فقط» (الإجمالي ${state.items.length}) — أوقف الفلتر لعرض الكل.`, "info");
+          if (!visible.length && state.items.length > 0) {
+            setStatus(`لا توجد أسهم تطابق الفلاتر الحالية (الإجمالي ${state.items.length}) — جرّب إيقاف الفلاتر.`, "info");
           } else if (visible.length > 0) {
             const firstTicker = visible[0].ticker || visible[0].symbol;
             const stillExists = visible.some((x) => (x.ticker || x.symbol) === state.selectedSymbol);
@@ -875,7 +875,7 @@
         if (countEl) countEl.textContent = String(visible.length);
         if (!container) return;
         if (!visible.length) {
-          container.innerHTML = `<div class="empty-state">لا توجد أسهم تطابق الفلاتر الحالية. جرّب إيقاف «الجاهزة تلقائياً فقط».</div>`;
+          container.innerHTML = `<div class="empty-state">لا توجد أسهم تطابق الفلاتر الحالية. جرّب إيقاف الفلاتر.</div>`;
         } else {
           container.innerHTML = visible.map((item) => {
             const ticker = String(item.ticker || item.symbol || "—").toUpperCase();
