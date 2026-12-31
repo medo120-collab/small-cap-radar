@@ -41,7 +41,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             echo "Attempt $attempt..."
-            if curl -fsSL --max-time 60 "$IBKR_SHORT_URL" -o /tmp/ibkr_short.json; then
+            if curl -fsSL --max-time 60 "$IBKR_SHORT_URL" -o /tmp/ibkr_usa.txt; then
               echo "Fetched successfully."
               break
             fi
@@ -52,11 +52,39 @@ jobs:
             sleep 10
           done
 
+      - name: Convert IBKR text to JSON
+        run: |
+          python3 << 'EOF'
+          import json
+
+          rows = []
+          with open('/tmp/ibkr_usa.txt', 'r', encoding='utf-8', errors='ignore') as f:
+              for line in f:
+                  line = line.strip()
+                  if not line or line.startswith('#'):
+                      continue
+                  parts = line.split('|')
+                  if len(parts) < 8:
+                      continue
+                  rows.append({
+                      "symbol": parts[0],
+                      "currency": parts[1],
+                      "name": parts[2],
+                      "conid": parts[3],
+                      "isin": parts[4],
+                      "rebateRate": parts[5],
+                      "feeRate": parts[6],
+                      "available": parts[7]
+                  })
+
+          json.dump(rows, open('/tmp/ibkr_short.json', 'w'))
+          print(f"Converted {len(rows)} rows to JSON")
+          EOF
+
       - name: Validate JSON
         run: |
-          if ! python3 -c "import json,sys; json.load(open('/tmp/ibkr_short.json'))" 2>/dev/null; then
-            echo "::error::IBKR response is not valid JSON."
-            head -c 500 /tmp/ibkr_short.json
+          if ! python3 -c "import json; json.load(open('/tmp/ibkr_short.json'))" 2>/dev/null; then
+            echo "::error::Converted file is not valid JSON."
             exit 1
           fi
           echo "JSON is valid. Size: $(wc -c < /tmp/ibkr_short.json) bytes"
@@ -66,7 +94,6 @@ jobs:
           python3 << 'EOF'
           import json
           raw = json.load(open('/tmp/ibkr_short.json'))
-          # يدعم عدة أشكال محتملة: list of dicts، أو dict فيه data
           rows = raw if isinstance(raw, list) else raw.get('data') or raw.get('rows') or []
           out = {}
           for r in rows:
@@ -74,7 +101,7 @@ jobs:
               if not sym: continue
               out[sym] = {
                   "feeRatePct": r.get('feeRate') or r.get('fee_rate') or r.get('ctb') or None,
-                  "availableShares": r.get('availableShares') or r.get('available_shares') or r.get('shares') or None,
+                  "availableShares": r.get('available') or r.get('availableShares') or r.get('shares') or None,
                   "shortInterestPct": r.get('shortInterestPct') or r.get('short_interest_pct') or None,
                   "syncedAt": __import__('datetime').datetime.utcnow().isoformat() + 'Z',
               }
@@ -89,13 +116,11 @@ jobs:
           CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
         run: |
           CF_API="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${CF_KV_NAMESPACE_ID}"
-          # 1) ارفع القائمة الكاملة
           RESP=$(curl -s -X PUT "${CF_API}/values/ibkr:short:LIST" \
             -H "Authorization: Bearer ${CF_API_TOKEN}" \
             -H "Content-Type: application/json" \
             --data-binary @/tmp/ibkr_normalized.json)
           echo "KV LIST response: $RESP"
-          # 2) ارفع لكل رمز بشكل فردي (للقراءة السريعة في الـ Worker)
           python3 << 'EOF'
           import json, os, urllib.request
           account = os.environ["CF_ACCOUNT_ID"]
@@ -103,7 +128,7 @@ jobs:
           ns = os.environ["CF_KV_NAMESPACE_ID"]
           base = f"https://api.cloudflare.com/client/v4/accounts/{account}/storage/kv/namespaces/{ns}/values"
           data = json.load(open('/tmp/ibkr_normalized.json'))
-          for sym, payload in list(data.items())[:500]:  # حد 500 لتجنب timeout
+          for sym, payload in list(data.items())[:500]:
               url = f"{base}/ibkr:short:{sym}"
               req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
